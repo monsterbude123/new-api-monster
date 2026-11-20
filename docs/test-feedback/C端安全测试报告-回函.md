@@ -33,7 +33,7 @@ last_updated: 2026-11-20
 
 代码证据：
 
-- `controller/misc.go:41-115`：`GetStatus` 是前端启动配置端点，前端 55 处 `useStatus` 消费；被标记 7 键均有明确功能消费者：
+- `controller/misc.go:41-115`：`GetStatus` 是前端启动配置端点，前端 27 个文件引入 `useStatus` hook（web/src/hooks/use-status.ts:35 定义，共享同一 TanStack Query 缓存）；被标记 7 键均有明确功能消费者：
 
 | 被标记键 | 功能消费者 |
 |---|---|
