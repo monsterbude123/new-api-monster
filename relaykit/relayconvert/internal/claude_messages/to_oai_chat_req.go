@@ -175,6 +175,7 @@ func ClaudeMessagesRequestToOpenAIChat(ctx context.Context, claudeRequest dto.Cl
 			}
 			var toolCalls []dto.ToolCallRequest
 			mediaMessages := make([]dto.MediaContent, 0, len(content))
+			var reasoningTexts []string
 
 			for blockIndex, mediaMsg := range content {
 				if _, exists := toolNames[mediaMsg.Id]; !exists {
@@ -188,6 +189,16 @@ func ClaudeMessagesRequestToOpenAIChat(ctx context.Context, claudeRequest dto.Cl
 						CacheControl: mediaMsg.CacheControl,
 					}
 					mediaMessages = append(mediaMessages, message)
+				case "thinking":
+					if mediaMsg.Thinking != nil {
+						reasoningTexts = append(reasoningTexts, *mediaMsg.Thinking)
+					}
+				case "redacted_thinking":
+					// The payload is opaque to the gateway; the upstream only
+					// needs a non-empty reasoning_content to accept the turn.
+					if mediaMsg.Data != "" {
+						reasoningTexts = append(reasoningTexts, mediaMsg.Data)
+					}
 				case "image":
 					url := claudeImageSourceURL(mediaMsg.Source)
 					if url == "" {
@@ -273,8 +284,12 @@ func ClaudeMessagesRequestToOpenAIChat(ctx context.Context, claudeRequest dto.Cl
 			if len(mediaMessages) > 0 {
 				openAIMessage.SetMediaContent(mediaMessages)
 			}
+			if len(reasoningTexts) > 0 {
+				reasoningContent := strings.Join(reasoningTexts, "\n")
+				openAIMessage.ReasoningContent = &reasoningContent
+			}
 		}
-		if len(openAIMessage.ParseContent()) > 0 || len(openAIMessage.ToolCalls) > 0 {
+		if len(openAIMessage.ParseContent()) > 0 || len(openAIMessage.ToolCalls) > 0 || openAIMessage.ReasoningContent != nil {
 			openAIMessages = append(openAIMessages, openAIMessage)
 		}
 	}

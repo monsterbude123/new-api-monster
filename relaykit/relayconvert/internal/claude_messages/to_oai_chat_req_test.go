@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/convmeta"
+	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -148,4 +149,85 @@ func TestClaudeMessagesRequestToOpenAIChatKeepsParallelToolResultsContiguous(t *
 	assert.Equal(t, dto.ContentTypeImageURL, parts[0].Type)
 	require.NotNil(t, parts[0].GetImageMedia())
 	assert.Equal(t, dataURL, parts[0].GetImageMedia().Url)
+}
+
+// DeepSeek-style upstreams reject a multi-turn thinking conversation whose
+// assistant turn lost its reasoning_content ("The `reasoning_content` in the
+// thinking mode must be passed back to the API"), so the Claude "thinking"
+// block has to reach the upstream request as reasoning_content.
+func TestClaudeMessagesRequestToOpenAIChatKeepsThinkingAsReasoningContent(t *testing.T) {
+	tests := []struct {
+		name          string
+		blocks        []dto.ClaudeMediaMessage
+		wantReason    string
+		wantText      string
+		wantToolCalls int
+	}{
+		{
+			name: "thinking block becomes reasoning content",
+			blocks: []dto.ClaudeMediaMessage{
+				{Type: "thinking", Thinking: lo.ToPtr("step one"), Signature: "sig"},
+				{Type: "text", Text: lo.ToPtr("answer")},
+			},
+			wantReason: "step one",
+			wantText:   "answer",
+		},
+		{
+			name: "thinking only turn is kept",
+			blocks: []dto.ClaudeMediaMessage{
+				{Type: "thinking", Thinking: lo.ToPtr("step one"), Signature: "sig"},
+			},
+			wantReason: "step one",
+		},
+		{
+			name: "thinking rides on the tool call message",
+			blocks: []dto.ClaudeMediaMessage{
+				{Type: "thinking", Thinking: lo.ToPtr("need the file"), Signature: "sig"},
+				{Type: "tool_use", Id: "toolu_1", Name: "read_file", Input: map[string]any{"path": "a.txt"}},
+			},
+			wantReason:    "need the file",
+			wantToolCalls: 1,
+		},
+		{
+			name: "redacted thinking keeps opaque data",
+			blocks: []dto.ClaudeMediaMessage{
+				{Type: "redacted_thinking", Data: "encrypted"},
+			},
+			wantReason: "encrypted",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ClaudeMessagesRequestToOpenAIChat(context.Background(), dto.ClaudeRequest{
+				Model:     "claude-test",
+				MaxTokens: lo.ToPtr(uint(64)),
+				Messages: []dto.ClaudeMessage{
+					{Role: "user", Content: "hi"},
+					{Role: "assistant", Content: tt.blocks},
+					{Role: "user", Content: "again"},
+				},
+			}, &convmeta.Values{})
+			require.NoError(t, err)
+
+			require.Len(t, got.Messages, 3)
+			assistant := got.Messages[1]
+			assert.Equal(t, "assistant", assistant.Role)
+			require.NotNil(t, assistant.ReasoningContent)
+			assert.Equal(t, tt.wantReason, *assistant.ReasoningContent)
+			assert.Len(t, assistant.ParseToolCalls(), tt.wantToolCalls)
+			if tt.wantText != "" {
+				parts := assistant.ParseContent()
+				require.Len(t, parts, 1)
+				assert.Equal(t, dto.ContentTypeText, parts[0].Type)
+				assert.Equal(t, tt.wantText, parts[0].Text)
+			}
+
+			// Pin the wire shape: the request marshaler must emit the field the
+			// upstream actually validates, not just carry it on the struct.
+			encoded, err := kitutil.Marshal(got)
+			require.NoError(t, err)
+			assert.Contains(t, string(encoded), `"reasoning_content":"`+tt.wantReason+`"`)
+		})
+	}
 }
