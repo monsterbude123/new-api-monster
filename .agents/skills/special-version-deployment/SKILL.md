@@ -200,8 +200,8 @@ token 语义、取值口径、怎么对着参考图取色见 `references/theming
 镜像出好后，把「镜像 + compose + .env」推到目标机并拉起来。
 **目标机没有 PostgreSQL / Redis 时走单容器 SQLite 模式**（模板：`templates/docker-compose.school.yml`）。
 
-> 当前生产目标机：`10.253.9.183`（Ubuntu 24.04，用户 `cqie`，密码认证，`.agents/.env` 里配置）。
-> 部署目录 `/opt/cqie-ai-gateway`，对外端口 `3100`。
+> 目标机的 IP / 用户 / 端口与部署目录不写进本仓库：一律从仓库根 `.agents/.env` 读取（`SSH_HOST` / `SSH_USER` / `SSH_PORT` / `SSH_PASSWORD` / `SSH_KEY_PATH`），部署目录取 profile 的 `deployment.remoteDir`，对外端口取 `deployment.hostPort`。
+> `.agents/.env` 已被 `.gitignore` 排除，密码只落在那里。
 
 ### 4.1 目标机没有 Docker 时先装
 
