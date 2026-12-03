@@ -1,0 +1,42 @@
+# 学校定制部署版 —— 一体化 compose（单容器，SQLite 内嵌，无需 PostgreSQL / Redis）
+#
+# 用法：
+#   1) 把本文件与 .env 放到目标机同一目录（例如 /opt/cqie-ai-gateway/）
+#   2) .env 里必须设置 SESSION_SECRET
+#   3) docker compose -p <project> -f docker-compose.school.yml up -d
+#
+# 数据落盘：./data（SQLite 主库）、./logs（运行日志），重建容器不丢数据。
+
+services:
+  api:
+    image: ${IMAGE:-new-api-special-version-deployment-example:latest}
+    container_name: ${CONTAINER_NAME:-cqie-ai-gateway}
+    restart: always
+    command: --log-dir /app/logs
+    ports:
+      - "${HOST_PORT:-3100}:3000"
+    volumes:
+      - ./data:/data
+      - ./logs:/app/logs
+    environment:
+      # 无 PostgreSQL：不设 SQL_DSN，落到 SQLite
+      SQLITE_PATH: /data/one-api.db
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set in .env}
+      TZ: ${TZ:-Asia/Shanghai}
+      # 内存/并发上限按机器调整
+      GIN_MODE: ${GIN_MODE:-release}
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O - http://localhost:3000/api/status | grep -o '\"success\":\\s*true' | awk -F: '{print $2}'",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
