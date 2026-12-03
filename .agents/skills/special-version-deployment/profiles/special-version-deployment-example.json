@@ -13,9 +13,9 @@
   },
   "deployment": {
     "imageName": "new-api-special-version-deployment-example",
-    "remoteDir": "/opt/cqie-ai-gateway",
-    "project": "cqie-ai-gateway",
-    "containerName": "cqie-ai-gateway",
+    "remoteDir": "/opt/new-api-ai-gateway",
+    "project": "new-api-ai-gateway",
+    "containerName": "new-api-ai-gateway",
     "hostPort": 3100,
     "timezone": "Asia/Shanghai"
   },

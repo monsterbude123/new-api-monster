@@ -42,7 +42,7 @@ const values = {
   SESSION_SECRET: secret,
   HOST_PORT: String(deployment.hostPort ?? 3100),
   IMAGE: `${deployment.imageName ?? `new-api-${profile.id}`}:latest`,
-  CONTAINER_NAME: deployment.containerName ?? `cqie-${profile.id}`,
+  CONTAINER_NAME: deployment.containerName ?? `new-api-${profile.id}`,
   TZ: deployment.timezone ?? 'Asia/Shanghai',
   GIN_MODE: 'release',
 }
