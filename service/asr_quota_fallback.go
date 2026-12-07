@@ -1,0 +1,190 @@
+package service
+
+import (
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
+)
+
+// AsrFallbackFacts carries the gateway-side facts the disconnect fallback
+// grades on (D-07). All of them are gateway-measured or client-declared at
+// run-task; none are attacker-controlled afterwards.
+type AsrFallbackFacts struct {
+	// BytesForwarded counts audio bytes the gateway forwarded upstream.
+	BytesForwarded int64
+	// DeclaredSampleRate is the run-task sample rate in Hz.
+	DeclaredSampleRate int
+	// DeclaredFormat is the run-task audio format.
+	DeclaredFormat string
+	// ConnectionSeconds is the gateway-measured session length.
+	ConnectionSeconds float64
+}
+
+// Fallback reason codes recorded with the estimate in the consume log's
+// admin scope.
+const (
+	// AsrFallbackByteEstimate marks the declared-PCM byte estimate tier.
+	AsrFallbackByteEstimate = "byte_estimate"
+	// AsrFallbackFlatEstimate marks the flat pre-consume estimate tier.
+	AsrFallbackFlatEstimate = "flat_estimate"
+)
+
+// asrByteEstimateFormats are the declared formats whose byte math is honest
+// 16-bit PCM (D-07 whitelist).
+var asrByteEstimateFormats = map[string]struct{}{
+	"pcm": {},
+	"wav": {},
+}
+
+// EstimateAsrFallbackSeconds grades the disconnect fallback estimate (D-07).
+// Tier 1 — declared 16-bit PCM at 8 kHz or 16 kHz — converts forwarded bytes
+// at the declared rate (bytes / (declared rate × 2), the duration the
+// upstream itself decodes). Tier 2 — everything else — falls back to the
+// flat pre-consume estimate. Both tiers clamp to the gateway-measured
+// connection seconds and the session duration cap, so the estimate can never
+// exceed what the session actually held. Returns the estimate and the reason
+// code recorded with it.
+func EstimateAsrFallbackSeconds(facts AsrFallbackFacts) (float64, string) {
+	reason := AsrFallbackFlatEstimate
+	seconds := float64(DefaultAsrPreConsumeEstimateSeconds)
+	_, formatOK := asrByteEstimateFormats[facts.DeclaredFormat]
+	if (facts.DeclaredSampleRate == 8000 || facts.DeclaredSampleRate == 16000) && formatOK && facts.BytesForwarded > 0 {
+		seconds = float64(facts.BytesForwarded) / (float64(facts.DeclaredSampleRate) * 2)
+		reason = AsrFallbackByteEstimate
+	}
+	if facts.ConnectionSeconds < seconds {
+		seconds = facts.ConnectionSeconds
+	}
+	return min(seconds, asrDurationCapSeconds()), reason
+}
+
+// PostAsrConsumeQuota settles one finished ASR realtime session through the
+// strategy table (service/asr_quota.go): per-second models bill capped
+// speech duration at the USD-per-second price, token models bill upstream
+// tokens at the configured ratios. When the session produced no upstream
+// usage at all (empty AsrUsage.Source), the graded fallback duration stands
+// in and its reason is recorded. A per-second model whose upstream duration
+// is non-positive settles at zero with an audit line instead of entering the
+// ratio map — AddOtherRatio would silently drop such a value and hide the
+// anomaly (D-06). Fail-closed pricing returns an error and bills nothing
+// (D-03). It never charges a negative amount: every conversion saturates
+// through QuotaFromDecimalChecked with the clamp audited.
+func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.AsrUsage, fallback AsrFallbackFacts) error {
+	modelName := relayInfo.OriginModelName
+	strategy, err := resolveAsrBillingStrategy(relayInfo)
+	if err != nil {
+		logger.LogError(ctx, common.LogText("asr settlement refused, session not billed (fail-closed): %s", err.Error()))
+		return err
+	}
+
+	usageKnown := usage != nil && usage.Source != ""
+	durationSeconds := 0.0
+	inputTokens, outputTokens := 0, 0
+	fallbackReason := ""
+	if usageKnown {
+		durationSeconds = usage.DurationSeconds
+		inputTokens, outputTokens = usage.InputTokens, usage.OutputTokens
+	} else {
+		durationSeconds, fallbackReason = EstimateAsrFallbackSeconds(fallback)
+		logger.LogWarn(ctx, common.LogText("asr session ended without upstream usage, fallback estimate applied: reason=%s seconds=%.3f user=%d model=%s",
+			fallbackReason, durationSeconds, relayInfo.UserId, modelName))
+	}
+
+	if cap := asrDurationCapSeconds(); durationSeconds > cap {
+		logger.LogWarn(ctx, common.LogText("asr speech duration capped: %.3f -> %.3f user=%d model=%s", durationSeconds, cap, relayInfo.UserId, modelName))
+		durationSeconds = cap
+	}
+
+	quota := 0
+	completionRatio := 0.0
+	var logContent []*common.Message
+	if strategy.perSecond {
+		// D-06: a non-positive upstream duration never enters the ratio map;
+		// settle zero and say why on the log.
+		if usageKnown && usage.DurationSeconds <= 0 {
+			logger.LogError(ctx, common.LogText("asr session reported a non-positive speech duration, settling at zero: duration=%f user=%d model=%s",
+				usage.DurationSeconds, relayInfo.UserId, modelName))
+			logContent = append(logContent, common.NewMessage("ASR session settled at zero: upstream reported a non-positive speech duration", nil))
+			durationSeconds = 0
+		} else {
+			if durationSeconds > 0 {
+				relayInfo.PriceData.AddOtherRatio("seconds", durationSeconds)
+			}
+			quotaDecimal := decimal.NewFromFloat(durationSeconds).
+				Mul(decimal.NewFromFloat(strategy.modelPrice)).
+				Mul(decimal.NewFromFloat(strategy.groupRatio)).
+				Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+			var clamp *common.QuotaClamp
+			quota, clamp = common.QuotaFromDecimalChecked(quotaDecimal)
+			noteQuotaClamp(relayInfo, clamp)
+			logContent = append(logContent, common.NewMessage("ASR billed per second: speech duration {{duration_seconds}} s at {{model_price}} USD/s, group ratio {{group_ratio}}", map[string]any{
+				"duration_seconds": durationSeconds,
+				"model_price":      strategy.modelPrice,
+				"group_ratio":      strategy.groupRatio,
+			}))
+		}
+	} else {
+		completionRatio = ratio_setting.GetCompletionRatio(modelName)
+		if !usageKnown {
+			// No upstream tokens either: the graded duration converts at the
+			// same duration→token convention the transcription path uses.
+			tokens, clamp := AudioDurationMsToTokens(int64(durationSeconds * 1000))
+			noteQuotaClamp(relayInfo, clamp)
+			inputTokens, outputTokens = tokens, 0
+		}
+		quotaDecimal := decimal.NewFromInt(int64(inputTokens)).
+			Add(decimal.NewFromInt(int64(outputTokens)).Mul(decimal.NewFromFloat(completionRatio))).
+			Mul(decimal.NewFromFloat(strategy.modelRatio)).
+			Mul(decimal.NewFromFloat(strategy.groupRatio))
+		var clamp *common.QuotaClamp
+		quota, clamp = common.QuotaFromDecimalChecked(quotaDecimal)
+		noteQuotaClamp(relayInfo, clamp)
+		logContent = append(logContent, common.NewMessage("ASR billed per token: model ratio {{model_ratio}}, completion ratio {{completion_ratio}}, group ratio {{group_ratio}}", map[string]any{
+			"model_ratio":      strategy.modelRatio,
+			"completion_ratio": completionRatio,
+			"group_ratio":      strategy.groupRatio,
+		}))
+	}
+
+	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
+	tokenName := ctx.GetString("token_name")
+
+	model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
+	model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
+		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
+	}
+
+	other := GenerateTextOtherInfo(ctx, relayInfo, strategy.modelRatio, strategy.groupRatio, completionRatio, 0, 0.0, strategy.modelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
+	other.SetPublic("ws", true)
+	if durationSeconds > 0 {
+		other.SetPublic("asr_duration_seconds", durationSeconds)
+	}
+	if fallbackReason != "" {
+		other.SetAdmin("fallback_reason", fallbackReason)
+	}
+	attachQuotaSaturation(ctx, relayInfo, other)
+	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+		ChannelId:        relayInfo.ChannelId,
+		PromptTokens:     inputTokens,
+		CompletionTokens: outputTokens,
+		ModelName:        modelName,
+		TokenName:        tokenName,
+		Quota:            quota,
+		Content:          logContent,
+		TokenId:          relayInfo.TokenId,
+		UseTimeSeconds:   int(useTimeSeconds),
+		IsStream:         relayInfo.IsStream,
+		Group:            relayInfo.UsingGroup,
+		Other:            other,
+	})
+	return nil
+}

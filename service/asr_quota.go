@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -97,7 +96,7 @@ func PreAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) (int
 	if err != nil {
 		return 0, err
 	}
-	token, err := model.GetTokenByKey(strings.TrimPrefix(relayInfo.TokenKey, "sk-"), false)
+	token, err := model.GetTokenById(relayInfo.TokenId)
 	if err != nil {
 		return 0, err
 	}
