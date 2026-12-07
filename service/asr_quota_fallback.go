@@ -20,7 +20,9 @@ import (
 type AsrFallbackFacts struct {
 	// BytesForwarded counts audio bytes the gateway forwarded upstream.
 	BytesForwarded int64
-	// DeclaredSampleRate is the run-task sample rate in Hz.
+	// DeclaredSampleRate is the run-task sample rate in Hz. It is kept for
+	// audit context only: the estimate below never reads it, because the
+	// client controls the declaration (R1-B/W).
 	DeclaredSampleRate int
 	// DeclaredFormat is the run-task audio format.
 	DeclaredFormat string
@@ -44,20 +46,27 @@ var asrByteEstimateFormats = map[string]struct{}{
 	"wav": {},
 }
 
+// asrByteEstimateRateHz is the fixed tier-1 divisor rate: the whitelist's
+// lower bound (D-07, R1-B/W adjudication). The client-declared sample rate is
+// never used here — declaring 48000 while streaming 8000 Hz audio would
+// otherwise under-charge multiples — and the connection-seconds clamp already
+// bounds the estimate for sessions pacing at or faster than real time.
+const asrByteEstimateRateHz = 8000
+
 // EstimateAsrFallbackSeconds grades the disconnect fallback estimate (D-07).
-// Tier 1 — declared 16-bit PCM at 8 kHz or 16 kHz — converts forwarded bytes
-// at the declared rate (bytes / (declared rate × 2), the duration the
-// upstream itself decodes). Tier 2 — everything else — falls back to the
-// flat pre-consume estimate. Both tiers clamp to the gateway-measured
-// connection seconds and the session duration cap, so the estimate can never
-// exceed what the session actually held. Returns the estimate and the reason
-// code recorded with it.
+// Tier 1 — declared 16-bit PCM (pcm/wav whitelist) — converts forwarded bytes
+// at the fixed lower-bound rate: bytes / (8000 × 2). The declared sample rate
+// is deliberately not read (R1-B/W); the connection-seconds clamp keeps the
+// estimate from exceeding what the session actually held. Tier 2 — everything
+// else — falls back to the flat pre-consume estimate. Both tiers clamp to the
+// gateway-measured connection seconds and the session duration cap. Returns
+// the estimate and the reason code recorded with it.
 func EstimateAsrFallbackSeconds(facts AsrFallbackFacts) (float64, string) {
 	reason := AsrFallbackFlatEstimate
 	seconds := float64(DefaultAsrPreConsumeEstimateSeconds)
 	_, formatOK := asrByteEstimateFormats[facts.DeclaredFormat]
-	if (facts.DeclaredSampleRate == 8000 || facts.DeclaredSampleRate == 16000) && formatOK && facts.BytesForwarded > 0 {
-		seconds = float64(facts.BytesForwarded) / (float64(facts.DeclaredSampleRate) * 2)
+	if formatOK && facts.BytesForwarded > 0 {
+		seconds = float64(facts.BytesForwarded) / (float64(asrByteEstimateRateHz) * 2)
 		reason = AsrFallbackByteEstimate
 	}
 	if facts.ConnectionSeconds < seconds {

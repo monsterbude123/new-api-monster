@@ -189,8 +189,8 @@ func TestAsrConsumeSettlement(t *testing.T) {
 			modelName:          "fun-asr-realtime",
 			priceData:          hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
 			fallback:           AsrFallbackFacts{BytesForwarded: 48000, DeclaredSampleRate: 16000, DeclaredFormat: "pcm", ConnectionSeconds: 100},
-			wantQuota:          248,
-			wantDuration:       1.5,
+			wantQuota:          495,
+			wantDuration:       3.0,
 			wantFallbackReason: AsrFallbackByteEstimate,
 		},
 	} {
@@ -305,8 +305,9 @@ func TestAsrConsumeSaturationClamp(t *testing.T) {
 }
 
 // TestAsrConsumeFallbackGrading pins the disconnect fallback tiers (D-07):
-// declared 16-bit PCM at 8/16 kHz converts forwarded bytes at the declared
-// rate, everything else uses the flat estimate, and both clamp to the
+// declared 16-bit PCM (pcm/wav whitelist) converts forwarded bytes at the
+// fixed lower-bound rate 8000 Hz — the declared sample rate is never read
+// (R1-B/W) — everything else uses the flat estimate, and both clamp to the
 // gateway-measured connection seconds and the session cap.
 func TestAsrConsumeFallbackGrading(t *testing.T) {
 	for _, tc := range []struct {
@@ -315,9 +316,8 @@ func TestAsrConsumeFallbackGrading(t *testing.T) {
 		wantSeconds float64
 		wantReason  string
 	}{
-		{"16khz pcm converts bytes at the declared rate", AsrFallbackFacts{BytesForwarded: 48000, DeclaredSampleRate: 16000, DeclaredFormat: "pcm", ConnectionSeconds: 100}, 1.5, AsrFallbackByteEstimate},
-		{"8khz wav converts bytes at the declared rate", AsrFallbackFacts{BytesForwarded: 32000, DeclaredSampleRate: 8000, DeclaredFormat: "wav", ConnectionSeconds: 100}, 2, AsrFallbackByteEstimate},
-		{"undeclared rate falls back to flat estimate", AsrFallbackFacts{BytesForwarded: 48000, DeclaredSampleRate: 44100, DeclaredFormat: "pcm", ConnectionSeconds: 100}, 60, AsrFallbackFlatEstimate},
+		{"pcm converts bytes at the fixed 8khz lower bound despite declaring 16khz", AsrFallbackFacts{BytesForwarded: 48000, DeclaredSampleRate: 16000, DeclaredFormat: "pcm", ConnectionSeconds: 100}, 3, AsrFallbackByteEstimate},
+		{"wav converts bytes at the fixed 8khz lower bound", AsrFallbackFacts{BytesForwarded: 32000, DeclaredSampleRate: 8000, DeclaredFormat: "wav", ConnectionSeconds: 100}, 2, AsrFallbackByteEstimate},
 		{"compressed format falls back to flat estimate", AsrFallbackFacts{BytesForwarded: 48000, DeclaredSampleRate: 16000, DeclaredFormat: "mp3", ConnectionSeconds: 100}, 60, AsrFallbackFlatEstimate},
 		{"byte estimate clamps to connection seconds", AsrFallbackFacts{BytesForwarded: 1600000, DeclaredSampleRate: 16000, DeclaredFormat: "pcm", ConnectionSeconds: 10}, 10, AsrFallbackByteEstimate},
 		{"flat estimate clamps to connection seconds", AsrFallbackFacts{DeclaredFormat: "opus", ConnectionSeconds: 5}, 5, AsrFallbackFlatEstimate},
@@ -330,6 +330,20 @@ func TestAsrConsumeFallbackGrading(t *testing.T) {
 			assert.Equal(t, tc.wantReason, reason)
 		})
 	}
+
+	// Reverse twin (R1-B/W): the declared sample rate must not move the
+	// tier-1 result — declaring 48000 while streaming 8000 Hz audio grades
+	// exactly like declaring 8000, byte tier included.
+	t.Run("declared sample rate does not affect the tier-1 estimate", func(t *testing.T) {
+		declared48000 := AsrFallbackFacts{BytesForwarded: 48000, DeclaredSampleRate: 48000, DeclaredFormat: "pcm", ConnectionSeconds: 100}
+		declared8000 := AsrFallbackFacts{BytesForwarded: 48000, DeclaredSampleRate: 8000, DeclaredFormat: "pcm", ConnectionSeconds: 100}
+		seconds48000, reason48000 := EstimateAsrFallbackSeconds(declared48000)
+		seconds8000, reason8000 := EstimateAsrFallbackSeconds(declared8000)
+		assert.Equal(t, seconds8000, seconds48000)
+		assert.Equal(t, reason8000, reason48000)
+		assert.Equal(t, 3.0, seconds48000)
+		assert.Equal(t, AsrFallbackByteEstimate, reason48000)
+	})
 }
 
 // TestAsrConsumePreConsume pins the flat pre-consume estimate per billing
