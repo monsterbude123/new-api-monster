@@ -1,7 +1,7 @@
 # 开发一个新插件
 
 > 本文是 `task-plugin-dev` 的知识附件：插件骨架、meta 字段、协议钩子、计费用量。
-> 流程见 [../SKILL.md](../SKILL.md)；契约权威是 `docs/plugin-api/v1.md`（改插件前后必读）。
+> 流程见 [../SKILL.md](../SKILL.md)；契约权威是 `pluginkit/v1.md`（改插件前后必读）。
 
 ## 1. 骨架
 

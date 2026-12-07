@@ -20,7 +20,7 @@ description: "Develop, debug and review new-api task plugins (JavaScript task pl
 子代理：Bash  codegraph explore "<符号或问题>" --max-files 8
 ```
 
-然后读 `docs/plugin-api/v1.md`（插件与宿主的**契约权威**）与 `docs/plugin-api/v1.schema.json`（结构校验）。
+然后读 `pluginkit/v1.md`（插件与宿主的**契约权威**）与 `pluginkit/v1.schema.json`（结构校验）。
 
 **禁止**用 grep/glob 猜插件宿主结构。codegraph 返回体等同已 Read。
 
@@ -85,7 +85,7 @@ cd relaykit && GOWORK=off go build ./...      # 动了 relaykit 才需要
 | [references/plugin-authoring.md](references/plugin-authoring.md) | 插件骨架、meta 字段、协议钩子、计费用量来源、结算落点 |
 | [references/host-redlines.md](references/host-redlines.md) | 改宿主的红线：判定分层自查三问、端点专属判据、渠道配置、密钥分段、`model_not_found` 分流 |
 | [references/debugging.md](references/debugging.md) | 实测过的错误码对照表（提交/查询两阶段）、失败响应形状、计费核对、上游响应体去向 |
-| `docs/plugin-api/v1.md` | 插件与宿主契约（**权威**，改插件前后必读） |
+| `pluginkit/v1.md` | 插件与宿主契约（**权威**，改插件前后必读） |
 | `.agents/rules/billing.md` / `pkg/billingexpr/expr.md` | 计费不变量（触碰计费必读全文）与表达式语言 |
 | `AGENTS.md` | 仓库通则（数据库兼容、relaykit 独立、测试质量） |
 
