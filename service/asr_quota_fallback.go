@@ -102,6 +102,18 @@ func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usa
 		durationSeconds = usage.DurationSeconds
 		inputTokens, outputTokens = usage.InputTokens, usage.OutputTokens
 	} else {
+		// The pipe surfaces its gateway-measured facts on the usage payload
+		// (06-04 wiring); they are the production source for the byte tier.
+		// The declared sample rate is audit-only and is never read here —
+		// the client controls the declaration (D-07 R1-B/W).
+		if usage != nil {
+			if usage.ForwardedBytes > 0 {
+				fallback.BytesForwarded = usage.ForwardedBytes
+			}
+			if usage.DeclaredFormat != "" {
+				fallback.DeclaredFormat = usage.DeclaredFormat
+			}
+		}
 		durationSeconds, fallbackReason = EstimateAsrFallbackSeconds(fallback)
 		logger.LogWarn(ctx, common.LogText("asr session ended without upstream usage, fallback estimate applied: reason=%s seconds=%.3f user=%d model=%s",
 			fallbackReason, durationSeconds, relayInfo.UserId, modelName))

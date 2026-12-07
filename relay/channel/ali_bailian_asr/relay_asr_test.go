@@ -640,6 +640,13 @@ func TestIntegrationFullNormalFlow(t *testing.T) {
 	assert.Equal(t, 30, usage.OutputTokens)
 	assert.Equal(t, dto.AsrUsageSourceFinal, usage.Source)
 
+	// The gateway-measured facts ride the usage payload (06-04 wiring): the
+	// forwarded byte count covers run-task, both audio chunks and finish-task;
+	// the run-task declarations are captured for the fallback tiers.
+	assert.Equal(t, int64(len(runTask)+len(audio1)+len(audio2)+len(finish)), usage.ForwardedBytes)
+	assert.Equal(t, 16000, usage.DeclaredSampleRate)
+	assert.Equal(t, "pcm", usage.DeclaredFormat)
+
 	// Upstream saw the rewritten run-task and byte-identical binary and
 	// passthrough frames.
 	received := fu.received.all()
@@ -704,6 +711,10 @@ func TestIntegrationClientDisconnect(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 2.0, usage.DurationSeconds)
 	assert.Equal(t, dto.AsrUsageSourceStream, usage.Source)
+	// Only the run-task frame was forwarded before the disconnect.
+	assert.Equal(t, int64(len(runTask)), usage.ForwardedBytes)
+	assert.Equal(t, 16000, usage.DeclaredSampleRate)
+	assert.Equal(t, "pcm", usage.DeclaredFormat)
 
 	waitForScriptEnd(t, fu)
 }

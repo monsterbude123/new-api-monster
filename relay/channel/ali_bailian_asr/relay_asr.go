@@ -148,13 +148,27 @@ func validateAsrTaskParameters(params map[string]any) error {
 // asrFramePolicy is the run-task rewrite policy: the single client frame the
 // gateway parses and re-encodes (model overwrite plus parameter whitelist).
 // Every other frame — binary audio and all remaining text frames — passes
-// through byte-identical.
+// through byte-identical. While it runs in the client read loop it also keeps
+// the gateway-side session facts the disconnect fallback grades on: the
+// forwarded byte count and the run-task declarations (D-07). OnClientFrame is
+// the only writer and doAsrResponse reads after pipe.Run returns, so plain
+// fields are safe.
 type asrFramePolicy struct {
 	upstreamModel string
 	session       *asrSession
+
+	// forwardedBytes counts every client frame handed to the pipe for
+	// forwarding; a rejected run-task frame is subtracted again because it
+	// never reaches the upstream.
+	forwardedBytes int64
+	// declaredSampleRate is audit-only: the fallback estimate never reads it.
+	declaredSampleRate int
+	// declaredFormat gates the fallback byte tier's PCM whitelist.
+	declaredFormat string
 }
 
 func (p *asrFramePolicy) OnClientFrame(frame realtimepipe.Frame) (realtimepipe.Frame, error) {
+	p.forwardedBytes += int64(len(frame.Payload))
 	if frame.Opcode != websocket.TextMessage {
 		return frame, nil
 	}
@@ -175,8 +189,15 @@ func (p *asrFramePolicy) OnClientFrame(frame realtimepipe.Frame) (realtimepipe.F
 	payload, _ := root["payload"].(map[string]any)
 	params, _ := payload["task_parameters"].(map[string]any)
 	if err := validateAsrTaskParameters(params); err != nil {
+		p.forwardedBytes -= int64(len(frame.Payload))
 		return frame, err
 	}
+	// Whitelist passed: the declarations are gateway-parsed facts now. The
+	// sample rate is recorded for audit only (D-07).
+	if rate, ok := params["sample_rate"].(float64); ok {
+		p.declaredSampleRate = int(rate)
+	}
+	p.declaredFormat, _ = params["format"].(string)
 	if p.upstreamModel != "" {
 		if payload == nil {
 			payload = make(map[string]any)
@@ -315,6 +336,13 @@ func (a *Adaptor) doAsrResponse(c *gin.Context, info *relaycommon.RelayInfo) (us
 
 	pipeErr := pipe.Run(ctx)
 	asrUsage, _ := tap.Usage()
+	// Gateway-measured session facts ride the usage payload to settlement
+	// (D-07): the forwarded byte count feeds the fallback's byte tier, the
+	// declared format gates its PCM whitelist, the declared sample rate is
+	// audit-only.
+	asrUsage.ForwardedBytes = policy.forwardedBytes
+	asrUsage.DeclaredSampleRate = policy.declaredSampleRate
+	asrUsage.DeclaredFormat = policy.declaredFormat
 	if pipeErr != nil {
 		return &asrUsage, types.NewError(pipeErr, types.ErrorCodeBadResponse)
 	}
