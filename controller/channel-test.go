@@ -166,6 +166,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		constant.ChannelTypeDoubaoVideo,
 		constant.ChannelTypeVidu,
 		constant.ChannelTypeTaskPlugin,
+		constant.ChannelTypeAliBailianASR,
 	}
 	// A task plugin channel whose plugin has relay routes tests like an
 	// Advanced Custom channel.

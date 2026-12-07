@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
 	"github.com/QuantumNous/new-api/relay/channel/ali"
+	ali_bailian_asr "github.com/QuantumNous/new-api/relay/channel/ali_bailian_asr"
 	"github.com/QuantumNous/new-api/relay/channel/aws"
 	"github.com/QuantumNous/new-api/relay/channel/baidu"
 	"github.com/QuantumNous/new-api/relay/channel/baidu_v2"
@@ -52,6 +53,8 @@ func GetAdaptor(apiType int) channel.Adaptor {
 	switch apiType {
 	case constant.APITypeAli:
 		return &ali.Adaptor{}
+	case constant.APITypeAliBailianASR:
+		return &ali_bailian_asr.Adaptor{}
 	case constant.APITypeAnthropic:
 		return &claude.Adaptor{}
 	case constant.APITypeBaidu:
