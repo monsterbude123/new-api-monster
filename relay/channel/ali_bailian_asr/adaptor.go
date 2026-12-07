@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/channel"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
@@ -28,7 +28,7 @@ var ModelList = []string{
 // defaultRegionHost 缺省华北2（北京）推理端点主机段；region 落渠道 BaseUrl 覆盖。
 const defaultRegionHost = "cn-beijing.maas.aliyuncs.com/api-ws/v1/inference"
 
-// Adaptor 实现 channel.Adaptor；DoResponse 管道由 plan 06-02 接管。
+// Adaptor 实现 channel.Adaptor；DoResponse 管道见 relay_asr.go。
 type Adaptor struct {
 }
 
@@ -87,9 +87,9 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 	return channel.DoWssRequest(a, c, info, requestBody)
 }
 
-// DoResponse 由 plan 06-02 接管：ASR 管道（透传 + usage 旁路计费）落地前显式拒绝。
+// DoResponse 接管：ASR 管道（透传 + usage 旁路采集）实现在 relay_asr.go。
 func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (usage any, err *types.NewAPIError) {
-	return nil, types.NewError(errors.New("ali bailian asr: response pipe not implemented (plan 06-02)"), types.ErrorCodeBadResponse)
+	return a.doAsrResponse(c, info)
 }
 
 func (a *Adaptor) GetModelList() []string {
