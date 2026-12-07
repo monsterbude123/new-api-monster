@@ -433,6 +433,14 @@ func updatePricing() {
 			pricing.BillingUsageSchema = jsplugin.CloneUsageSchema(usageSchema)
 			pricing.BillingUsageExamples = jsplugin.CloneUsageExamples(usageExamples)
 		}
+		// D-13: per-second ASR models (fun-asr-realtime today) publish their
+		// seconds usage schema at code level, so the pricing page shows the
+		// per-second form through the task-billing badge chain. The registry
+		// in pricing_asr.go is the single model list; a plugin-provided
+		// schema, should a model ever gain one, keeps precedence.
+		if IsPerSecondASRModel(model) && pricing.BillingUsageSchema == nil {
+			pricing.BillingUsageSchema = ASRSecondsUsageSchema()
+		}
 		providers := pluginGeneration.PluginsByModel(model)
 		hasProviderOverride, relayed := false, false
 		for _, provider := range providers {
