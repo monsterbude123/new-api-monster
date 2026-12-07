@@ -2,12 +2,12 @@ package relay
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/pkg/wsmanager"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 
@@ -56,6 +56,13 @@ func WssHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
 	}
-	service.PostWssConsumeQuota(c, info, info.UpstreamModelName, usage.(*dto.RealtimeUsage), nil)
-	return nil
+	// 结算查表分发（缝 1）：realtimeSettlers 注册表由 service 包维护，每族
+	// usage 一行；本文件不含任何结算逻辑。查无注册的 usage 载荷按
+	// invalid_api_type 拒绝，不做类型断言、不 panic。
+	realtimeSettlers := service.RealtimeSettleRegistry()
+	settler, ok := realtimeSettlers[reflect.TypeOf(usage)]
+	if !ok {
+		return types.NewError(fmt.Errorf("invalid api type: %d", info.ApiType), types.ErrorCodeInvalidApiType, types.ErrOptionWithSkipRetry())
+	}
+	return settler(c, info, usage)
 }
