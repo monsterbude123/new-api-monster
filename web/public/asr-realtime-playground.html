@@ -189,6 +189,16 @@ async function initMic() {
 }
 
 function resample(input, from, to) {
+  // 降采样带盒式平均（低通近似），避免线性插值直抽产生混叠杂音；升采样仍用线性插值
+  if (from > to) {
+    const ratio = from / to, out = new Float32Array(Math.floor(input.length / ratio));
+    for (let i = 0; i < out.length; i++) {
+      const lo = Math.floor(i * ratio), hi = Math.min(Math.floor((i + 1) * ratio), input.length);
+      let s = 0; for (let j = lo; j < hi; j++) s += input[j];
+      out[i] = s / Math.max(1, hi - lo);
+    }
+    return out;
+  }
   const ratio = from / to, out = new Float32Array(Math.floor(input.length / ratio));
   for (let i = 0; i < out.length; i++) {
     const pos = i * ratio, lo = Math.floor(pos), hi = Math.min(lo + 1, input.length - 1), f = pos - lo;
@@ -267,7 +277,7 @@ async function start() {
     fail("麦克风不可用：" + e.message + "（需 https 或 localhost，且允许权限）");
     return;
   }
-  ev("麦克风已接入（" + audio.sampleRate + "Hz → 16k PCM，state=" + audio.state + "）");
+    ev("麦克风已接入（实际采样率 " + audio.sampleRate + "Hz，state=" + audio.state + (audio.sampleRate !== 16000 ? "，将由页面重采样到 16k" : "") + "）");
 
   taskId = crypto.randomUUID();
   state("连接中…");
