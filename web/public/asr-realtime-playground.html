@@ -84,7 +84,7 @@ if (matchMedia("(prefers-color-scheme: dark)").matches) document.body.classList.
 
 let ws = null, audio = null, stream = null, processor = null, source = null;
 let taskId = "", started = false, finishSent = false, sessionStart = 0, timer = null;
-let bytesUp = 0;
+let bytesUp = 0, tornDown = false;
 
 const state = (txt, cls) => { $("state").textContent = txt; $("state").className = "badge " + (cls || ""); };
 const ev = msg => {
@@ -233,7 +233,7 @@ function start() {
   };
   ws.onmessage = onFrame;
   ws.onerror = () => fail("WebSocket 错误（检查地址/Token/渠道配置；握手被拒常见于 token 无效或模型未配渠道）");
-  ws.onclose = e => { ev("连接关闭 code=" + e.code + (e.reason ? " reason=" + e.reason : "")); if (!finishSent) state("已断开", "err"); teardownUI(); };
+  ws.onclose = e => { ev("连接关闭 code=" + e.code + (e.reason ? " reason=" + e.reason : "")); if (tornDown) return; if (!finishSent) state("已断开", "err"); teardownUI(); };
   $("start").disabled = true; $("stop").disabled = false;
 }
 
@@ -256,6 +256,7 @@ function stopMic() {
 }
 
 function teardown(normal) {
+  tornDown = true;
   stopMic();
   clearInterval(timer);
   if (ws) { try { ws.close(); } catch {} ws = null; }
