@@ -182,3 +182,16 @@ console.log("HTTP", res.status, (await res.text()).slice(0, 3000));
 ```
 
 坑位记录（实测踩过）：① 管理面与推理面是两个 host（`modelstudio.*` vs `bailian.*`），动作集不同；② ROA 表单体必须**扁平键**（`auth.accessibleModels.1`），嵌套 JSON 会报 "Flat format is required"；③ 版本号**必须带横线**（`2026-02-10`），`20260210` 报 InvalidVersion；④ 禁用 key 是 **PUT** `/modelstudio/apikeys/{id}/disable`（冒号式路径 404）。
+
+### 6.3.1 复核（2026-12-08 晚间）：RPC query 式已失效，ROA 路径式可用
+
+上表 GET 版脚本（`?Action=ListWorkspaces&Version=2026-02-10` query 风格、bailian host）**当日晚间复测全部报 `InvalidVersion`**——正确形态是 **ROA 路径式**：路径承载资源、`x-acs-version` 头承载版本、**query 里不放 Action/Version**（放就报 InvalidVersion）。实测可用清单（host=modelstudio.cn-beijing.aliyuncs.com，AK/SK 同前）：
+
+| 动作 | 形态 |
+| --- | --- |
+| 列 workspace | `GET /modelstudio/workspaces` → `workspaces[].workspaceId`（本账号默认空间 `llm-70f4n8u7mfozfvim`，apiHost 与推理 wss 子域一致） |
+| 列 key | `GET /modelstudio/apikeys`（`disabled` 0/1；列表与详情的 `apiKeyValue` 一律打码） |
+| **铸 key** | `POST /modelstudio/apikeys`，表单扁平键：`workspaceId`、`description`、`auth.accessibleModels.1=<model>`、`auth.accessibleModels.2=<model>`——**创建响应是全值唯一来源** |
+| 禁用 key | `PUT /modelstudio/apikeys/{apiKeyId}/disable` |
+
+本地验收实例已用此流程铸 scoped key（9422324，仅两 ASR 模型可用）挂入渠道并完成真实百炼 E2E 对账；不再需要时禁用该 keyId 即可。
