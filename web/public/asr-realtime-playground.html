@@ -60,8 +60,10 @@
       <span>输入 tokens <b id="uIn">–</b></span>
       <span>输出 tokens <b id="uOut">–</b></span>
       <span>识别帧 <b id="uFrames">0</b></span>
+      <span>文本帧 <b id="uText">0</b></span>
       <span>已发音频 <b id="uUp">0</b> KB</span>
       <span>会话 <b id="uTime">0</b> s</span>
+      <button id="playback" disabled style="background:#2563eb;color:#fff;padding:6px 12px;font-size:12px">🔊 试听上行音频</button>
     </div>
     <hr style="border:0;border-top:1px solid #e3e6ea;margin:10px 0">
     <div id="transcript"></div>
@@ -88,6 +90,25 @@ if (matchMedia("(prefers-color-scheme: dark)").matches) document.body.classList.
 let ws = null, audio = null, stream = null, processor = null, source = null;
 let taskId = "", started = false, finishSent = false, sessionStart = 0, timer = null;
 let bytesUp = 0, tornDown = false, framesIn = 0, framesWithText = 0;
+// 上行录音留档：存发送前的原始采样（16k Int16），供「试听上行」回放——听它 = 听上游听到的
+let uplinkChunks = [], uplinkSamples = 0;
+
+$("playback").onclick = () => {
+  if (!uplinkChunks.length) { ev("没有上行录音（本次会话没有上行过音频）"); return; }
+  const total = uplinkChunks.reduce((a, c) => a + c.length, 0);
+  const buf = new Int16Array(total);
+  let o = 0; for (const c of uplinkChunks) { buf.set(c, o); o += c.length; }
+  const wav = new ArrayBuffer(44 + total * 2);
+  const v = new DataView(wav);
+  const wr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+  wr(0, "RIFF"); v.setUint32(4, 36 + total * 2, true); wr(8, "WAVE"); wr(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  wr(36, "data"); v.setUint32(40, total * 2, true);
+  const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  const player = new Audio(url); player.play();
+  ev("回放上行录音 " + (total / 16000).toFixed(1) + "s——这就是上游听到的内容；听不到/是杂音 = 麦克风采集问题，与本页无关");
+};
 
 const state = (txt, cls) => { $("state").textContent = txt; $("state").className = "badge " + (cls || ""); };
 const ev = msg => {
@@ -143,7 +164,9 @@ async function initMic() {
     const input = e.inputBuffer.getChannelData(0);
     let peak = 0;
     for (let i = 0; i < input.length; i++) { const a = Math.abs(input[i]); if (a > peak) peak = a; }
-    $("level").style.width = Math.min(100, peak * 200) + "%";
+    // dBFS 刻度：-60dB→0%，0dB→100%。底噪（约 -50dB）只显示低位，说话应明显到高位
+    const db = 20 * Math.log10(peak || 1e-8);
+    $("level").style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + "%";
     if (!ws || ws.readyState !== WebSocket.OPEN || !started) return; // task-started 前不上行
     const src = audio.sampleRate === 16000 ? input : resample(input, audio.sampleRate, 16000);
     const all = new Float32Array(carry.length + src.length);
@@ -156,6 +179,7 @@ async function initMic() {
         pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
       }
       bytesUp += 3200;
+      if (uplinkSamples < 16000 * 90) { uplinkChunks.push(pcm); uplinkSamples += 1600; } // 留档 ≤90s 供试听
       ws.send(pcm.buffer);
     }
     carry = all.slice(n);
@@ -202,6 +226,7 @@ function onFrame(evt) {
           ev("↓ 识别帧 #" + framesIn + "（暂无文本）");
         }
         $("uFrames").textContent = framesIn;
+        $("uText").textContent = framesWithText;
         break;
       }
       case "task-finished":
@@ -228,8 +253,9 @@ async function start() {
   saveCfg();
   $("err").textContent = ""; $("transcript").innerHTML = ""; $("events").innerHTML = "";
   $("uDur").textContent = $("uIn").textContent = $("uOut").textContent = "–";
-  $("uFrames").textContent = "0"; $("uUp").textContent = "0"; $("uTime").textContent = "0";
+  $("uFrames").textContent = "0"; $("uText").textContent = "0"; $("uUp").textContent = "0"; $("uTime").textContent = "0";
   bytesUp = 0; started = false; finishSent = false; tornDown = false; framesIn = 0; framesWithText = 0;
+  uplinkChunks = []; uplinkSamples = 0; $("playback").disabled = true;
   const token = tokenEl.value.trim();
   if (!token) { fail("请先填 API Token（令牌页创建的 sk-...）"); return; }
 
@@ -253,6 +279,7 @@ async function start() {
       $("uTime").textContent = ((Date.now() - sessionStart) / 1000).toFixed(0);
       $("uUp").textContent = (bytesUp / 1024).toFixed(0);
       $("uFrames").textContent = framesIn;
+      $("uText").textContent = framesWithText;
     }, 500);
     send({ header: { action: "run-task", task_id: taskId, streaming: "duplex" },
            payload: { model: modelEl.value.trim(), task_group: "audio", task: "asr", function: "recognition",
@@ -289,6 +316,8 @@ function teardown(normal) {
   if (ws) { try { ws.close(); } catch {} ws = null; }
   $("uUp").textContent = (bytesUp / 1024).toFixed(0);
   $("uFrames").textContent = framesIn;
+  $("uText").textContent = framesWithText;
+  $("playback").disabled = uplinkChunks.length === 0;
   $("start").disabled = false; $("stop").disabled = true;
   if (normal) { state("已完成", "on"); ev("会话结束。到管理台「日志」核对 quota 与 asr_duration_seconds（H4）。"); }
   else if (!$("state").className.includes("err")) state("未连接");

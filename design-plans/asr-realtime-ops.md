@@ -196,7 +196,8 @@ console.log("HTTP", res.status, (await res.text()).slice(0, 3000));
 
 本地验收实例已用此流程铸 scoped key（9422324，仅两 ASR 模型可用）挂入渠道并完成真实百炼 E2E 对账；不再需要时禁用该 keyId 即可。
 
-### 6.3.2 厂商帧合同实测（2026-12-08 晚，真实上游）
+### 6.3.2 厂商帧合同实测（2026-12-08 晚，真实上游；晚间二次复核修正）
 
-- **fun-asr-realtime 实测不回 usage**：`result-generated` 无 `usage` 字段、`task-finished` 的 `payload.output` 为空对象——凡真实会话（无语音内容或正常结束）均按 **`byte_estimate` 字节兜底**结算并在日志留 `fallback_reason` 审计行，属设计内路径（D-07），不是计费缺失。转写文本在 `payload.output.sentence.text`（分句进行中 `sentence_end=false`，完结 `true`；无语音内容时 text 为空串）。
-- 供应商 usage 回显存在会话间漂移（同日上午 qwen 会话曾回 9 个 usage 帧，晚间同模型同 workspace 复测为 0）：**两种情况网关均有设计内结算路径**（有 usage → 秒/Token 结算；无 → 字节兜底 + 审计），对账时以消耗日志的 `fallback_reason` 区分口径即可。
+- **转写文本**在 `payload.output.sentence.text`（分句进行中 `sentence_end=false`，完结 `true`）。TTS 合成语音实测转写准确（15 帧中 13 帧非空文本，整句近乎全对）；无语音内容（正弦音/静音）时识别帧照常返回但 text 为空串。
+- **usage 回显与语音内容相关**（初期「不回 usage」的结论系正弦音所致，修正）：真实语音时 `result-generated` 与 `task-finished` 均携带累计 `{"duration":8}` 口径（duration 为厂商累计计秒，与音频文件长度不必相等）；无语音内容时不回。**两种情况网关均有设计内结算路径**（有 usage → 秒/Token 结算；无 → 字节兜底 + `fallback_reason` 审计），对账时以消耗日志的 `fallback_reason` 区分口径即可。
+- 验收页自带「🔊 试听上行音频」：回放网关实际转发的 16k PCM——听到自己说话 = 采集链 OK（转写应出现）；听不到/杂音 = 麦克风采集问题（换输入设备或在真实 Chrome 中测试，内置 Browser 面板无音频端点）。
