@@ -8,6 +8,7 @@
 
 - 阿里云百炼实时 ASR 的并发配额按 **workspace** 维度计（待 H1 联调查证确认：workspace vs 账号维度 + 当前档位数值）。
 - 查证方法：登录百炼控制台 → 目标 workspace → 模型服务限流页，记录 fun-asr-realtime 的并发路数档位。
+- **公开文档证据待补**（截至本文撰写无权威的并发档位公开页面可引）：维度（workspace vs 账号）与档位数值均**以 §3.1 实证探测为准**——`ASR_E2E_CONCURRENCY` 阶梯成功率表即为 workspace 并发档位的实证下界。
 - 在 H1 完成前，容量规划按「每 workspace ≥ 20 路可用」保守估计（本仓 20 路门槛已在 fake-upstream 层验证通过，见 §4）。
 
 ### 1.2 多 workspace 横扩 —— 网关零代码
@@ -37,6 +38,43 @@
 3. **并发阶梯**：并发上限从 5 → 10 → 20 阶梯放开，每档观察守卫触发（idle timeout / max duration）与兜底分级比例；异常断连兜底是审计口径，非常态计费路径，占比高说明链路质量有问题。
 4. **回滚**：下线渠道（禁用渠道或移除模型）即切断新连接；存量连接由守卫与强断开关（wsmanager KindRealtime 管理员强断）收尾。
 
+### 3.1 真实上游联调 runbook（env 门控 harness：H2/H3/H4/H5）
+
+入口 `relay/channel/ali_bailian_asr/realupstream_test.go`，驱动方式与 fake 集成矩阵一致（适配器直驱 `DoResponse`，两端 websocket 进 `RelayInfo`），仅上游从 fake 换真；无 `ASR_E2E_KEY` 时整体 Skip，不占 CI、不耗真实配额。
+
+**① 设置环境变量：**
+
+```bash
+export ASR_E2E_KEY=sk-xxxxxxxx        # 真实 DashScope API key（裸 key，非渠道 JSON 形态；测试内拼 {"api_key","workspace_id"}）
+export ASR_E2E_WORKSPACE=<workspace_id>
+export ASR_E2E_REGION=cn-beijing.maas.aliyuncs.com/api-ws/v1/inference   # 可选，缺省即此值
+export ASR_E2E_AUDIO=/path/to/probe.wav   # 可选，缺省测试内生成 2 秒 16k 单声道正弦 wav
+export ASR_E2E_MODEL=fun-asr-realtime     # 可选，缺省 fun-asr-realtime（H2 首验对象）
+```
+
+key 安全：真实 key 不落盘、不进日志——测试日志只打前 6 位掩码；跑完 `unset ASR_E2E_KEY`。`ASR_E2E_AUDIO` 请用 16k 单声道 wav（run-task 按此声明 sample_rate=16000 / format=wav）。
+
+**② 单会话全序列（H2/H3，产出 H4 对账数据）：**
+
+```bash
+go test ./relay/channel/ali_bailian_asr/ -run RealUpstream -count=1 -v
+```
+
+**③ 并发阶梯探测（H5/H1 实证）：**
+
+```bash
+ASR_E2E_CONCURRENCY=20 go test ./relay/channel/ali_bailian_asr/ -run RealUpstream -count=1 -v
+```
+
+`ASR_E2E_CONCURRENCY>1` 时追加并发档测试：按 5/10/20 逐档（仅跑 ≤ 该值的档位）各发一波并发会话，复用同一 wav，加速送帧（5× 实时）。
+
+**判读：**
+
+- **H2**：看 `H2 evidence:` 行——捕获 ≥2 个带 usage 的非心跳帧时，测试已断言逐帧非递减（D-05 累计口径的直接证据），并输出首末 duration 差；不足 2 帧会显式打 inconclusive。若断言失败（帧间递减），说明上游是增量口径，需回改 tap（D-05 挂 reversible 可逆）。
+- **H3**：`task-started` / `task-finished` 两个 require 通过 + `settlement usage:` 行即全事件序列（含网关 usage 旁路与结算）打通。
+- **H4**：把 `settlement usage:` 行（duration / tokens / forwarded_bytes / declared）与网关消耗日志（`asr_duration_seconds`、兜底原因 `admin_info.fallback_reason`）、百炼控制台用量账单三方并排核对。
+- **H5/H1**：看逐档 `tier N | sessions N | ok X | failed Y` 表→反推 workspace 真实并发档位：某档全绿即实测并发下界；上游拒绝形态逐行列出（`task-failed <code>` / `handshake rejected (HTTP 4xx)` / 无 task-started 等）。查证结果回填 §1.1，并同步 §1.3 的网关并发上限。
+
 ## 4. 并发验收记录（fake-upstream 层）
 
 - 入口：适配器直驱（`relay/channel/ali_bailian_asr/load_test.go` TestAsrConcurrentSessions），前置中间件语义由既有中间件/集成测试承载。
@@ -53,3 +91,41 @@
 | H3 | 真实上游 E2E（全事件序列） | 挂账 |
 | H4 | 计费对账（消耗日志 vs 账单） | 挂账 |
 | H5 | 真实 20 路并发验收 | 挂账，§4 |
+
+H2/H3/H4/H5 已具备 env 门控 harness（§3.1，`relay/channel/ali_bailian_asr/realupstream_test.go`）：拿到真实 key 后一条命令可跑；无 key 时全部 Skip，不占 CI。
+
+## 6. 定价换算与管理台配置（pricing）
+
+### 6.1 换算公式与示例值
+
+统一公式：**人民币挂牌价 ÷ 汇率 7.2 = USD 价**。按秒模型直接落 ModelPrice（USD/秒）；按 token 模型换算为倍率（倍率 1 ≡ 2 USD/M tokens，故 ModelRatio = USD/M ÷ 2）。
+
+| 模型 | 挂牌价（人民币） | 换算 | 管理台载体 | 填入值 |
+| --- | --- | --- | --- | --- |
+| fun-asr-realtime | 0.00033 元/秒 | 0.00033 ÷ 7.2 = 0.0000458 USD/秒 | ModelPrice（USD/秒） | `0.0000458` |
+| qwen-audio-3.1-asr-flash-streaming（输入） | 6 元/M tokens | 6 ÷ 7.2 = 0.8333 USD/M → ÷2 | ModelRatio | `0.4167` |
+| qwen-audio-3.1-asr-flash-streaming（输出） | — | 输出 ≈ 输入 × 0.75 | CompletionRatio | `0.75` |
+
+fun-asr 系填价后由 `billing_usage_schema.seconds` 在定价页展示为「语音识别单价」（D-13）；qwen-3.1 系走原生倍率展示（completion_ratio=0.75）。计费 fail-closed（D-03）：模型未配价即拒绝建连，属预期行为。
+
+### 6.2 管理台应用路径与 PUT /api/option/ 载荷示例
+
+路径：**系统设置 → 倍率设置 → 模型价格 / 模型倍率 / 补全倍率** 三处 JSON 编辑框。
+
+注意：三处 JSON 均为**整表替换**（后端 `LoadFromJsonString` 全量覆盖，非单键 patch）。先从编辑框（或 `GET /api/option/`）取当前全量 JSON，追加条目后整体提交；漏带旧条目会把既有定价清空。API 直更（管理员会话）：
+
+```bash
+# 模型价格：fun-asr-realtime 秒单价（USD/秒）
+curl -X PUT 'https://<网关>/api/option/' -H 'Authorization: Bearer <admin-token>' -H 'Content-Type: application/json' \
+  -d '{"key":"ModelPrice","value":"{\"fun-asr-realtime\":0.0000458}"}'
+
+# 模型倍率：qwen-audio-3.1-asr-flash-streaming 输入价
+curl -X PUT 'https://<网关>/api/option/' -H 'Authorization: Bearer <admin-token>' -H 'Content-Type: application/json' \
+  -d '{"key":"ModelRatio","value":"{\"qwen-audio-3.1-asr-flash-streaming\":0.4167}"}'
+
+# 补全倍率：qwen-audio-3.1-asr-flash-streaming 输出 = 输入 × 0.75
+curl -X PUT 'https://<网关>/api/option/' -H 'Authorization: Bearer <admin-token>' -H 'Content-Type: application/json' \
+  -d '{"key":"CompletionRatio","value":"{\"qwen-audio-3.1-asr-flash-streaming\":0.75}"}'
+```
+
+`value` 是整表 JSON 的**字符串**形态（option 表按字符串存储）。控制台操作等价：在对应 JSON 编辑框粘贴含新条目的全量 JSON → 保存。更新后到定价页确认两模型分别显示秒单价与 token 双价，再按 §3 灰度。
