@@ -98,21 +98,37 @@ func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usa
 	durationSeconds := 0.0
 	inputTokens, outputTokens := 0, 0
 	fallbackReason := ""
+	var logContent []*common.Message
 	if usageKnown {
 		durationSeconds = usage.DurationSeconds
-		inputTokens, outputTokens = usage.InputTokens, usage.OutputTokens
+		// Upstream token counts are unvalidated input; a negative value must
+		// never drive a negative charge (billing invariant — the saturating
+		// quota conversions let in-range negatives through). Clamp to zero.
+		if usage.InputTokens < 0 || usage.OutputTokens < 0 {
+			logger.LogWarn(ctx, common.LogText("asr settlement clamped negative upstream tokens to zero: input=%d output=%d user=%d model=%s",
+				usage.InputTokens, usage.OutputTokens, relayInfo.UserId, modelName))
+		}
+		inputTokens = max(usage.InputTokens, 0)
+		outputTokens = max(usage.OutputTokens, 0)
+	} else if usage != nil && usage.ForwardedBytes <= 0 {
+		// Zero-traffic session per the gateway-measured usage payload: the
+		// client pushed nothing forwardable (e.g. a rejected run-task, or
+		// the idle guard cutting a silent client). The fallback tiers would
+		// estimate speech that never happened; settle zero and say why.
+		// A nil usage keeps the caller-supplied facts authoritative.
+		logger.LogWarn(ctx, common.LogText("asr zero-traffic session settled at zero: user=%d model=%s",
+			relayInfo.UserId, modelName))
+		logContent = append(logContent, common.NewMessage("ASR session settled at zero: no audio reached the upstream", nil))
 	} else {
 		// The pipe surfaces its gateway-measured facts on the usage payload
 		// (06-04 wiring); they are the production source for the byte tier.
 		// The declared sample rate is audit-only and is never read here —
 		// the client controls the declaration (D-07 R1-B/W).
-		if usage != nil {
-			if usage.ForwardedBytes > 0 {
-				fallback.BytesForwarded = usage.ForwardedBytes
-			}
-			if usage.DeclaredFormat != "" {
-				fallback.DeclaredFormat = usage.DeclaredFormat
-			}
+		if usage != nil && usage.ForwardedBytes > 0 {
+			fallback.BytesForwarded = usage.ForwardedBytes
+		}
+		if usage != nil && usage.DeclaredFormat != "" {
+			fallback.DeclaredFormat = usage.DeclaredFormat
 		}
 		durationSeconds, fallbackReason = EstimateAsrFallbackSeconds(fallback)
 		logger.LogWarn(ctx, common.LogText("asr session ended without upstream usage, fallback estimate applied: reason=%s seconds=%.3f user=%d model=%s",
@@ -126,7 +142,6 @@ func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usa
 
 	quota := 0
 	completionRatio := 0.0
-	var logContent []*common.Message
 	if strategy.perSecond {
 		// D-06: a non-positive upstream duration never enters the ratio map;
 		// settle zero and say why on the log.
