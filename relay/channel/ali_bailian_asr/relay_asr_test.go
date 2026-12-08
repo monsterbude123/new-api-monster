@@ -37,8 +37,8 @@ const doTimeout = 5 * time.Second
 func asrRunTaskFrame(t *testing.T, model string, sampleRate float64, format string) []byte {
 	t.Helper()
 	payload, err := common.Marshal(map[string]any{
-		"header":  map[string]any{"action": "run-task", "task_id": "task-gw-1", "streaming": "out"},
-		"payload": map[string]any{"model": model, "task_group": "audio", "task": "asr", "function": "recognition", "task_parameters": map[string]any{"sample_rate": sampleRate, "format": format}, "input": map[string]any{}},
+		"header":  map[string]any{"action": "run-task", "task_id": "task-gw-1", "streaming": "duplex"},
+		"payload": map[string]any{"model": model, "task_group": "audio", "task": "asr", "function": "recognition", "parameters": map[string]any{"sample_rate": sampleRate, "format": format}, "input": map[string]any{}},
 	})
 	require.NoError(t, err)
 	return payload
@@ -47,7 +47,7 @@ func asrRunTaskFrame(t *testing.T, model string, sampleRate float64, format stri
 func asrFinishTaskFrame(t *testing.T) []byte {
 	t.Helper()
 	payload, err := common.Marshal(map[string]any{
-		"header":  map[string]any{"action": "finish-task", "task_id": "task-gw-1", "streaming": "in"},
+		"header":  map[string]any{"action": "finish-task", "task_id": "task-gw-1", "streaming": "duplex"},
 		"payload": map[string]any{"input": map[string]any{}},
 	})
 	require.NoError(t, err)
@@ -416,7 +416,7 @@ func TestAsrPolicyRunTaskWhitelist(t *testing.T) {
 				require.NoError(t, common.Unmarshal(out.Payload, &payload))
 				assert.Equal(t, "fun-asr-upstream-mapped", payload["payload"].(map[string]any)["model"])
 				assert.Equal(t, "task-gw-1", payload["header"].(map[string]any)["task_id"])
-				params := payload["payload"].(map[string]any)["task_parameters"].(map[string]any)
+				params := payload["payload"].(map[string]any)["parameters"].(map[string]any)
 				assert.Equal(t, float64(16000), params["sample_rate"])
 				assert.Equal(t, "pcm", params["format"])
 			},
@@ -433,7 +433,7 @@ func TestAsrPolicyRunTaskWhitelist(t *testing.T) {
 			frame: realtimepipe.Frame{Opcode: websocket.TextMessage, Payload: func() []byte {
 				payload, err := common.Marshal(map[string]any{
 					"header":  map[string]any{"action": "run-task", "task_id": "task-gw-1"},
-					"payload": map[string]any{"model": "m", "task_parameters": map[string]any{"format": "pcm"}},
+					"payload": map[string]any{"model": "m", "parameters": map[string]any{"format": "pcm"}},
 				})
 				require.NoError(t, err)
 				return payload
@@ -452,7 +452,7 @@ func TestAsrPolicyRunTaskWhitelist(t *testing.T) {
 			frame: realtimepipe.Frame{Opcode: websocket.TextMessage, Payload: func() []byte {
 				payload, err := common.Marshal(map[string]any{
 					"header":  map[string]any{"action": "run-task", "task_id": "task-gw-1"},
-					"payload": map[string]any{"model": "m", "task_parameters": map[string]any{"sample_rate": 16000}},
+					"payload": map[string]any{"model": "m", "parameters": map[string]any{"sample_rate": 16000}},
 				})
 				require.NoError(t, err)
 				return payload
@@ -657,7 +657,7 @@ func TestIntegrationFullNormalFlow(t *testing.T) {
 	runTaskPayload := runTaskWire["payload"].(map[string]any)
 	assert.Equal(t, "fun-asr-upstream-mapped", runTaskPayload["model"])
 	assert.Equal(t, "task-gw-1", runTaskWire["header"].(map[string]any)["task_id"])
-	params := runTaskPayload["task_parameters"].(map[string]any)
+	params := runTaskPayload["parameters"].(map[string]any)
 	assert.Equal(t, float64(16000), params["sample_rate"])
 	assert.Equal(t, "pcm", params["format"])
 	assert.Equal(t, "audio", runTaskPayload["task_group"])

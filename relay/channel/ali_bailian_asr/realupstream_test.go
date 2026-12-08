@@ -447,6 +447,8 @@ func TestRealUpstreamASRSession(t *testing.T) {
 	pair := newFakeClientPair(t)
 	// 1× realtime pacing: 100 ms per 100 ms chunk.
 	out := runRealUpstreamSession(t, pair, runTask, finish, keyJSON, region, model, audio, 100*time.Millisecond)
+	t.Logf("session dump: started=%v startedAfter=%s finished=%v finishedAfter=%s failCode=%q failMessage=%q dialStatus=%q sendErr=%v doRespErr=%v final=%+v",
+		out.started, out.startedAfter, out.finished, out.finishedAfter, out.failCode, out.failMessage, out.dialStatus, out.sendErr, out.doRespErr, out.final)
 
 	require.Empty(t, out.dialStatus, "upstream dial failed")
 	require.Empty(t, out.sendErr, "client-side send failure")

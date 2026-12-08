@@ -187,7 +187,7 @@ func (p *asrFramePolicy) OnClientFrame(frame realtimepipe.Frame) (realtimepipe.F
 		}
 	}
 	payload, _ := root["payload"].(map[string]any)
-	params, _ := payload["task_parameters"].(map[string]any)
+	params, _ := payload["parameters"].(map[string]any)
 	if err := validateAsrTaskParameters(params); err != nil {
 		p.forwardedBytes -= int64(len(frame.Payload))
 		return frame, err
