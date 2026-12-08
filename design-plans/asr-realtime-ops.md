@@ -145,3 +145,36 @@ curl -X PUT 'https://<网关>/api/option/' -H 'Authorization: Bearer <admin-toke
 ```
 
 `value` 是整表 JSON 的**字符串**形态（option 表按字符串存储）。控制台操作等价：在对应 JSON 编辑框粘贴含新条目的全量 JSON → 保存。更新后到定价页确认两模型分别显示秒单价与 token 双价，再按 §3 灰度。
+
+## 6.3 附录：百炼管理面 ACS3 签名自动化脚本（实测可用，2026-12-08）
+
+以下脚本已实测打通 ModelStudio OpenAPI 2026-02-10（ROA 表单扁平编码）：`ListWorkspaces` / `CreateApiKey` / `ListApiKeys` / `DisableApiKey`（PUT `/modelstudio/apikeys/{id}/disable`，注意版本号带横线 `2026-02-10`、表单键扁平化 `auth.accessibleModels.1` 形态、禁用为 PUT 斜杠路径）。AK/SK 从 `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET` 读取（建议 RAM 子账号，用后轮换）。GET 版（改 POST+form 体能做创建/禁用）：
+
+```js
+// acs3-msapi.mjs — 用法: node acs3-msapi.mjs ListWorkspaces cn-beijing '{"workspaceName":"..."}'
+import crypto from "node:crypto";
+const ak = process.env.ALIBABA_CLOUD_ACCESS_KEY_ID, sk = process.env.ALIBABA_CLOUD_ACCESS_KEY_SECRET;
+const [action, region, qsJson] = process.argv.slice(2);
+const extra = qsJson && qsJson !== "{}" ? JSON.parse(qsJson) : {};
+const host = `bailian.${region}.aliyuncs.com`; // 管理面: modelstudio.cn-beijing.aliyuncs.com
+const params = new URLSearchParams({ Action: action, Version: "2026-02-10", ...extra });
+const canonicalQS = [...params.entries()].sort(([a],[b]) => a<b?-1:1)
+  .map(([k,v]) => encodeURIComponent(k)+"="+encodeURIComponent(v)).join("&");
+const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+const nonce = crypto.randomUUID();
+const payloadHash = crypto.createHash("sha256").update("").digest("hex");
+const signedHeaders = "content-type;host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version";
+const canonicalHeaders = `content-type:application/json\nhost:${host}\nx-acs-action:${action}\nx-acs-content-sha256:${payloadHash}\nx-acs-date:${now}\nx-acs-signature-nonce:${nonce}\nx-acs-version:2026-02-10\n`;
+const canonical = `GET\n/\n${canonicalQS}\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
+const sts = `ACS3-HMAC-SHA256\n${crypto.createHash("sha256").update(canonical).digest("hex")}`;
+const sig = crypto.createHmac("sha256", sk).update(sts).digest("hex");
+const res = await fetch(`https://${host}/?${canonicalQS}`, { headers: {
+  "content-type": "application/json", "host": host, "x-acs-action": action,
+  "x-acs-content-sha256": payloadHash, "x-acs-date": now, "x-acs-signature-nonce": nonce,
+  "x-acs-version": "2026-02-10",
+  "Authorization": `ACS3-HMAC-SHA256 Credential=${ak},SignedHeaders=${signedHeaders},Signature=${sig}`,
+}});
+console.log("HTTP", res.status, (await res.text()).slice(0, 3000));
+```
+
+坑位记录（实测踩过）：① 管理面与推理面是两个 host（`modelstudio.*` vs `bailian.*`），动作集不同；② ROA 表单体必须**扁平键**（`auth.accessibleModels.1`），嵌套 JSON 会报 "Flat format is required"；③ 版本号**必须带横线**（`2026-02-10`），`20260210` 报 InvalidVersion；④ 禁用 key 是 **PUT** `/modelstudio/apikeys/{id}/disable`（冒号式路径 404）。
