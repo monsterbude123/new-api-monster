@@ -22,16 +22,11 @@ type RealtimeSettleFunc func(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 
 // realtimeSettlers is the realtime settlement registry: one row per usage
 // family. A new family joins by adding one row here; relay/websocket.go only
-// looks rows up and carries no settlement logic.
+// calls SettleRealtime / SettleRealtimeOnError and carries no settlement
+// logic.
 var realtimeSettlers = map[reflect.Type]RealtimeSettleFunc{
 	reflect.TypeFor[*dto.RealtimeUsage](): SettleOpenAIRealtime,
 	reflect.TypeFor[*dto.AsrUsage]():      SettleAsrRealtime,
-}
-
-// RealtimeSettleRegistry returns the settlement registry for the WssHelper
-// seam lookup in relay/websocket.go. Treat the map as read-only.
-func RealtimeSettleRegistry() map[reflect.Type]RealtimeSettleFunc {
-	return realtimeSettlers
 }
 
 // SettleRealtime dispatches one finished realtime session through the
@@ -43,6 +38,25 @@ func SettleRealtime(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage an
 		return invalidRealtimeUsageError(usage)
 	}
 	return settler(ctx, relayInfo, usage)
+}
+
+// SettleRealtimeOnError settles one realtime session whose relay ended in an
+// error but that still produced a usage payload. A guard-tripped ASR session
+// consumed upstream compute and must not end unbilled just because the pipe
+// returned a terminal error; the relay error stays the session result and a
+// settlement failure is logged, never replaces it. A nil payload (every
+// OpenAI realtime error path) and unregistered payloads do nothing.
+func SettleRealtimeOnError(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage any) {
+	if usage == nil {
+		return
+	}
+	settler, ok := realtimeSettlers[reflect.TypeOf(usage)]
+	if !ok || settler == nil {
+		return
+	}
+	if err := settler(ctx, relayInfo, usage); err != nil {
+		logger.LogError(ctx, common.LogText("realtime settlement after session error failed: %s", err.Error()))
+	}
 }
 
 func invalidRealtimeUsageError(usage any) *types.NewAPIError {
@@ -67,9 +81,9 @@ func SettleOpenAIRealtime(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 // SettleAsrRealtime settles an ASR session through the ASR billing strategy
 // table. The session has already ended, so a fail-closed billing error
 // surfaces as the relay result instead of a free session (D-03). Disconnect
-// fallback facts carry what the gateway measured; byte-level facts arrive
-// once the pipe surfaces them (06-04 wiring), until then the flat tier and
-// the connection length drive the estimate.
+// fallback facts carry what the gateway measured; byte-level gateway facts
+// (forwarded bytes, declared format) arrive on the usage payload from the
+// pipe (06-04 wiring) and drive the fallback byte tier.
 func SettleAsrRealtime(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage any) *types.NewAPIError {
 	asrUsage, ok := usage.(*dto.AsrUsage)
 	if !ok {

@@ -2,7 +2,6 @@ package relay
 
 import (
 	"fmt"
-	"reflect"
 	"sync"
 	"time"
 
@@ -52,6 +51,10 @@ func WssHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.
 
 	usage, newAPIError := adaptor.DoResponse(c, nil, info)
 	if newAPIError != nil {
+		// 错误收尾结算（缝 1）：已产生 usage 的错误收尾（如守卫切断的 ASR
+		// 会话）也必须落账，否则上游算力已消费而网关零计费；无 usage 的
+		// 错误路径为 no-op。会话错误仍是 relay 结果，结算失败只记日志。
+		service.SettleRealtimeOnError(c, info, usage)
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
@@ -59,10 +62,5 @@ func WssHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.
 	// 结算查表分发（缝 1）：realtimeSettlers 注册表由 service 包维护，每族
 	// usage 一行；本文件不含任何结算逻辑。查无注册的 usage 载荷按
 	// invalid_api_type 拒绝，不做类型断言、不 panic。
-	realtimeSettlers := service.RealtimeSettleRegistry()
-	settler, ok := realtimeSettlers[reflect.TypeOf(usage)]
-	if !ok {
-		return types.NewError(fmt.Errorf("invalid api type: %d", info.ApiType), types.ErrorCodeInvalidApiType, types.ErrOptionWithSkipRetry())
-	}
-	return settler(c, info, usage)
+	return service.SettleRealtime(c, info, usage)
 }
