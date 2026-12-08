@@ -91,6 +91,10 @@ ASR_E2E_CONCURRENCY=20 go test ./relay/channel/ali_bailian_asr/ -run RealUpstrea
 - **H4**：把 `settlement usage:` 行（duration / tokens / forwarded_bytes / declared）与网关消耗日志（`asr_duration_seconds`、兜底原因 `admin_info.fallback_reason`）、百炼控制台用量账单三方并排核对。
 - **H5/H1**：看逐档 `tier N | sessions N | ok X | failed Y` 表→反推 workspace 真实并发档位：某档全绿即实测并发下界；上游拒绝形态逐行列出（`task-failed <code>` / `handshake rejected (HTTP 4xx)` / 无 task-started 等）。查证结果回填 §1.1，并同步 §1.3 的网关并发上限。
 
+### 3.2 用户层验收页（浏览器，无需跑测试）
+
+`web/public/asr-realtime-playground.html` 随前端构建伺服于 **`/asr-realtime-playground.html`**：填网关地址 + API Token（sk-…，仅存本机 localStorage）+ 模型 → 点「开始识别」说话，页面展示 task-started / 实时转写 / task-finished usage / task-failed 错误码。鉴权走 WS 子协议 `openai-insecure-api-key.<token>`（TokenAuth 既有通道，token 不进 URL；middleware/auth.go）。音频：麦克风 16k PCM16 白名单直推。结束后按 §3.1 的 H4 口径三方对账：页面用量 vs 网关消耗日志（quota、`asr_duration_seconds`）vs 百炼账单。麦克风需安全上下文（https/localhost）；模型未配价时网关 fail-closed 拒连属预期（D-03）。
+
 ## 4. 并发验收记录（fake-upstream 层）
 
 - 入口：适配器直驱（`relay/channel/ali_bailian_asr/load_test.go` TestAsrConcurrentSessions），前置中间件语义由既有中间件/集成测试承载。
