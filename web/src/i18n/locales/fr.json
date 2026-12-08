@@ -13,6 +13,7 @@
     "ASR billed per second: speech duration {{duration_seconds}} s at {{model_price}} USD/s, group ratio {{group_ratio}}": "ASR facturé à la seconde : durée vocale {{duration_seconds}} s à {{model_price}} USD/s, ratio du groupe {{group_ratio}}",
     "ASR billed per token: model ratio {{model_ratio}}, completion ratio {{completion_ratio}}, group ratio {{group_ratio}}": "ASR facturé au token : ratio du modèle {{model_ratio}}, ratio de complétion {{completion_ratio}}, ratio du groupe {{group_ratio}}",
     "ASR session settled at zero: upstream reported a non-positive speech duration": "Session ASR réglée à zéro : la durée vocale renvoyée par l’amont n’est pas positive",
+    "ASR session settled at zero: no audio reached the upstream": "Session ASR réglée à zéro : aucun audio n’est parvenu à l’amont",
     "Attempts": "Tentatives",
     "Attributed": "Attribué",
     "Auto-refreshing": "Actualisation automatique",

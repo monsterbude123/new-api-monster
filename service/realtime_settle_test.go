@@ -72,3 +72,49 @@ func TestRealtimeSettleDispatch(t *testing.T) {
 		assert.Empty(t, logs)
 	})
 }
+
+// TestSettleRealtimeOnError pins the error-exit settlement policy: a payload
+// with a registered settler still settles even though the session ended in a
+// relay error (a guard-tripped session must not end unbilled), while nil and
+// unregistered payloads do nothing.
+func TestSettleRealtimeOnError(t *testing.T) {
+	db, logDB := setupAsrConsumeTest(t)
+	configureAsrPricingForTest(t,
+		`{"fun-asr-realtime": 0.00033}`,
+		`{}`,
+		`{"openai-settle-test": 1}`,
+	)
+
+	t.Run("nil payload does nothing", func(t *testing.T) {
+		ctx, info, user := newAsrConsumeSession(t, db, "fun-asr-realtime",
+			hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}})
+
+		SettleRealtimeOnError(ctx, info, nil)
+
+		var logs []model.Log
+		require.NoError(t, logDB.Where("user_id = ?", user.Id).Find(&logs).Error)
+		assert.Empty(t, logs)
+	})
+
+	t.Run("registered payload settles despite the session error", func(t *testing.T) {
+		ctx, info, user := newAsrConsumeSession(t, db, "fun-asr-realtime",
+			hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}})
+		usage := &dto.AsrUsage{DurationSeconds: 2, Source: dto.AsrUsageSourceFinal}
+
+		SettleRealtimeOnError(ctx, info, usage)
+
+		row := asrConsumeLogRow(t, logDB, user.Id)
+		assert.Equal(t, 330, row.Quota, "2 s × 0.00033 USD/s × 500000")
+	})
+
+	t.Run("unregistered payload does nothing", func(t *testing.T) {
+		ctx, info, user := newAsrConsumeSession(t, db, "fun-asr-realtime",
+			hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}})
+
+		SettleRealtimeOnError(ctx, info, "not-a-usage")
+
+		var logs []model.Log
+		require.NoError(t, logDB.Where("user_id = ?", user.Id).Find(&logs).Error)
+		assert.Empty(t, logs)
+	})
+}

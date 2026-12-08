@@ -13,6 +13,7 @@
     "ASR billed per second: speech duration {{duration_seconds}} s at {{model_price}} USD/s, group ratio {{group_ratio}}": "ASR 按秒计费：语音时长 {{duration_seconds}} 秒，单价 {{model_price}} USD/s，分组倍率 {{group_ratio}}",
     "ASR billed per token: model ratio {{model_ratio}}, completion ratio {{completion_ratio}}, group ratio {{group_ratio}}": "ASR 按 token 计费：模型倍率 {{model_ratio}}，补全倍率 {{completion_ratio}}，分组倍率 {{group_ratio}}",
     "ASR session settled at zero: upstream reported a non-positive speech duration": "ASR 会话按零结算：上游报告的语音时长为非正值",
+    "ASR session settled at zero: no audio reached the upstream": "ASR 会话按零结算：没有音频到达上游",
     "Attempts": "尝试次数",
     "Attributed": "已归因",
     "Auto-refreshing": "自动刷新",

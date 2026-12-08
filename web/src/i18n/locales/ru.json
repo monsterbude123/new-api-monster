@@ -13,6 +13,7 @@
     "ASR billed per second: speech duration {{duration_seconds}} s at {{model_price}} USD/s, group ratio {{group_ratio}}": "ASR тарифицируется по секундам: длительность речи {{duration_seconds}} с по {{model_price}} USD/s, коэффициент группы {{group_ratio}}",
     "ASR billed per token: model ratio {{model_ratio}}, completion ratio {{completion_ratio}}, group ratio {{group_ratio}}": "ASR тарифицируется по токенам: коэффициент модели {{model_ratio}}, коэффициент завершения {{completion_ratio}}, коэффициент группы {{group_ratio}}",
     "ASR session settled at zero: upstream reported a non-positive speech duration": "Сессия ASR рассчитана как нулевая: длительность речи от апстрима неположительная",
+    "ASR session settled at zero: no audio reached the upstream": "Сессия ASR рассчитана как нулевая: аудиоданные не дошли до апстрима",
     "Attempts": "Попытки",
     "Attributed": "Объяснено",
     "Auto-refreshing": "Автообновление",

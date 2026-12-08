@@ -193,6 +193,22 @@ func TestAsrConsumeSettlement(t *testing.T) {
 			wantDuration:       3.0,
 			wantFallbackReason: AsrFallbackByteEstimate,
 		},
+		{
+			name:         "negative upstream tokens clamp to zero, never a credit",
+			modelName:    "asr-token-model",
+			priceData:    hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+			usage:        &dto.AsrUsage{InputTokens: -500, OutputTokens: -100, Source: dto.AsrUsageSourceStream},
+			wantQuota:    0,
+			wantDuration: nil,
+		},
+		{
+			name:         "zero-traffic session settles zero without a fallback reason",
+			modelName:    "fun-asr-realtime",
+			priceData:    hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+			usage:        &dto.AsrUsage{Source: ""},
+			wantQuota:    0,
+			wantDuration: nil,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, info, user := newAsrConsumeSession(t, db, tc.modelName, tc.priceData)
@@ -205,7 +221,8 @@ func TestAsrConsumeSettlement(t *testing.T) {
 			assert.Equal(t, tc.modelName, row.ModelName)
 			wantPromptTokens, wantCompletionTokens := 0, 0
 			if tc.usage != nil {
-				wantPromptTokens, wantCompletionTokens = tc.usage.InputTokens, tc.usage.OutputTokens
+				// the settlement clamps negative upstream counts before logging
+				wantPromptTokens, wantCompletionTokens = max(tc.usage.InputTokens, 0), max(tc.usage.OutputTokens, 0)
 			}
 			assert.Equal(t, wantPromptTokens, row.PromptTokens)
 			assert.Equal(t, wantCompletionTokens, row.CompletionTokens)

@@ -13,6 +13,7 @@
     "ASR billed per second: speech duration {{duration_seconds}} s at {{model_price}} USD/s, group ratio {{group_ratio}}": "ASRは秒単位で課金：音声長 {{duration_seconds}} 秒、単価 {{model_price}} USD/s、グループ倍率 {{group_ratio}}",
     "ASR billed per token: model ratio {{model_ratio}}, completion ratio {{completion_ratio}}, group ratio {{group_ratio}}": "ASRはトークン単位で課金：モデル倍率 {{model_ratio}}、補完倍率 {{completion_ratio}}、グループ倍率 {{group_ratio}}",
     "ASR session settled at zero: upstream reported a non-positive speech duration": "ASRセッションはゼロで精算：上流から返された音声長が非正値です",
+    "ASR session settled at zero: no audio reached the upstream": "ASRセッションはゼロで精算：上流に音声が届いていません",
     "Attempts": "試行回数",
     "Attributed": "説明済み",
     "Auto-refreshing": "自動更新",

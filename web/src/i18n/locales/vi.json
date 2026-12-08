@@ -13,6 +13,7 @@
     "ASR billed per second: speech duration {{duration_seconds}} s at {{model_price}} USD/s, group ratio {{group_ratio}}": "ASR tính phí theo giây: thời lượng giọng nói {{duration_seconds}} s với {{model_price}} USD/s, hệ số nhóm {{group_ratio}}",
     "ASR billed per token: model ratio {{model_ratio}}, completion ratio {{completion_ratio}}, group ratio {{group_ratio}}": "ASR tính phí theo token: hệ số mô hình {{model_ratio}}, hệ số hoàn thành {{completion_ratio}}, hệ số nhóm {{group_ratio}}",
     "ASR session settled at zero: upstream reported a non-positive speech duration": "Phiên ASR tất toán bằng không: thời lượng giọng nói từ thượng nguồn báo cáo không phải số dương",
+    "ASR session settled at zero: no audio reached the upstream": "Phiên ASR tất toán bằng không: không có âm thanh nào đến thượng nguồn",
     "Attempts": "Số lần thử",
     "Attributed": "Đã được quy thuộc",
     "Auto-refreshing": "Tự động làm mới",
