@@ -29,7 +29,8 @@
   body.dark .meter { background: #2a3340; }
   .meter > i { display: block; height: 100%; width: 0; background: #16a34a; transition: width .08s linear; }
   #transcript { min-height: 120px; max-height: 320px; overflow-y: auto; font-size: 15px; line-height: 1.7; white-space: pre-wrap; }
-  #transcript .fin { color: #6b7280; }
+  .live { color: #9333ea; }
+  .fin { color: #6b7280; }
   #events { max-height: 180px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12px; line-height: 1.6; color: #6b7280; }
   .usage { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; }
   .usage b { font-size: 16px; }
@@ -40,7 +41,7 @@
 <body>
 <div class="wrap">
   <h1>ASR 实时语音测试台</h1>
-  <div class="sub">浏览器麦克风 → 网关 <code>/v1/realtime/asr</code> → 百炼实时语音识别。用于 Phase 06 用户层验收（转写可见、消耗日志落账）。</div>
+  <div class="sub">浏览器麦克风 → 网关 <code>/v1/realtime/asr</code> → 实时语音识别。转写按句滚动；紫色为进行中的句子，灰色为已完结句子。</div>
 
   <div class="card">
     <div class="row"><label>网关地址</label><input id="base" placeholder="https://your-gateway（留空 = 当前站点）"></div>
@@ -58,8 +59,9 @@
       <span>语音时长 <b id="uDur">–</b> s</span>
       <span>输入 tokens <b id="uIn">–</b></span>
       <span>输出 tokens <b id="uOut">–</b></span>
-      <span>已转发 <b id="uBytes">–</b> B</span>
-      <span>会话 <b id="uTime">–</b> s</span>
+      <span>识别帧 <b id="uFrames">0</b></span>
+      <span>已发音频 <b id="uUp">0</b> KB</span>
+      <span>会话 <b id="uTime">0</b> s</span>
     </div>
     <hr style="border:0;border-top:1px solid #e3e6ea;margin:10px 0">
     <div id="transcript"></div>
@@ -70,7 +72,8 @@
   <div class="hint" id="hint">
     · 麦克风权限要求安全上下文（https 或 localhost）；部署后的网关页面天然满足。<br>
     · 鉴权走 WebSocket 子协议 <code>openai-insecure-api-key.&lt;token&gt;</code>（TokenAuth 既有通道，token 不进 URL）。<br>
-    · 结束后到管理台「日志」核对本次会话：quota &gt; 0、other.asr_duration_seconds 与本页时长一致（H4 对账入口）。模型未配价时网关 fail-closed 拒连，属预期。
+    · 结束后到管理台「日志」核对本次会话：quota、other.asr_duration_seconds 与本页时长对账（H4）。模型未配价时网关 fail-closed 拒连，属预期。<br>
+    · 提示：点「开始识别」即会申请麦克风；电平条跳动 = 音频正在上行。「识别帧」持续增长说明上游在出结果。
   </div>
 </div>
 <script>
@@ -84,7 +87,7 @@ if (matchMedia("(prefers-color-scheme: dark)").matches) document.body.classList.
 
 let ws = null, audio = null, stream = null, processor = null, source = null;
 let taskId = "", started = false, finishSent = false, sessionStart = 0, timer = null;
-let bytesUp = 0, tornDown = false;
+let bytesUp = 0, tornDown = false, framesIn = 0, framesWithText = 0;
 
 const state = (txt, cls) => { $("state").textContent = txt; $("state").className = "badge " + (cls || ""); };
 const ev = msg => {
@@ -119,62 +122,20 @@ function transcriptFrom(payload) {
   return (s && (s.text ?? s.words)) || (o && o.text) || null;
 }
 
-function onFrame(evt) {
-  if (typeof evt.data === "string") {
-    let m = null;
-    try { m = JSON.parse(evt.data); } catch { ev("↓ 非JSON文本帧"); return; }
-    const h = m.header || {}, p = m.payload || {};
-    if (p.output && p.output.sentence && p.output.sentence.heartbeat) { ev("↓ 心跳"); return; }
-    switch (h.event) {
-      case "task-started":
-        started = true;
-        state("识别中", "on");
-        ev("↓ task-started（task_id=" + (h.task_id || "?") + "）");
-        startMic();
-        break;
-      case "result-generated": {
-        const txt = transcriptFrom(p);
-        if (txt != null) {
-          const div = document.createElement("div");
-          div.textContent = txt;
-          $("transcript").appendChild(div);
-          $("transcript").scrollTop = $("transcript").scrollHeight;
-        }
-        ev("↓ result-generated" + (txt ? "：…" + String(txt).slice(-30) : ""));
-        break;
-      }
-      case "task-finished":
-        ev("↓ task-finished，usage=" + JSON.stringify(p.usage || null));
-        showUsage(p.usage);
-        teardown(true);
-        break;
-      case "task-failed":
-        fail("task-failed: " + (h.error_code || "?") + " — " + (h.error_message || ""));
-        teardown(false);
-        break;
-      default:
-        if (p.usage) showUsage(p.usage);
-        ev("↓ " + (h.event || "(未知事件)"));
-    }
-  } else {
-    ev("↓ 二进制帧 " + evt.data.size + "B");
-  }
-}
-
 function showUsage(u) {
   if (!u) return;
   if (u.duration_seconds != null) $("uDur").textContent = (+u.duration_seconds).toFixed(1);
   else if (u.duration != null) $("uDur").textContent = (+u.duration).toFixed(1);
   if (u.input_tokens != null) $("uIn").textContent = u.input_tokens;
   if (u.output_tokens != null) $("uOut").textContent = u.output_tokens;
-  $("uBytes").textContent = bytesUp;
 }
 
-async function startMic() {
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  } catch (e) { fail("麦克风不可用：" + e.message + "（需 https 或 localhost）"); teardown(false); return; }
+// 麦克风在「开始识别」的手势栈内申请并 resume AudioContext —— Chrome 自动播放策略下
+// 异步回调里创建的 AudioContext 会保持 suspended，onaudioprocess 永不触发（实测踩坑）。
+async function initMic() {
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   audio = new AudioContext({ sampleRate: 16000 });
+  if (audio.state === "suspended") { try { await audio.resume(); } catch {} }
   source = audio.createMediaStreamSource(stream);
   processor = audio.createScriptProcessor(4096, 1, 1);
   let carry = new Float32Array(0);
@@ -183,7 +144,7 @@ async function startMic() {
     let peak = 0;
     for (let i = 0; i < input.length; i++) { const a = Math.abs(input[i]); if (a > peak) peak = a; }
     $("level").style.width = Math.min(100, peak * 200) + "%";
-    // AudioContext 若未被重采样到 16k，线性重采样兜底
+    if (!ws || ws.readyState !== WebSocket.OPEN || !started) return; // task-started 前不上行
     const src = audio.sampleRate === 16000 ? input : resample(input, audio.sampleRate, 16000);
     const all = new Float32Array(carry.length + src.length);
     all.set(carry); all.set(src, carry.length);
@@ -201,7 +162,6 @@ async function startMic() {
   };
   source.connect(processor);
   processor.connect(audio.destination);
-  ev("麦克风已接入（" + audio.sampleRate + "Hz → 16k PCM）");
 }
 
 function resample(input, from, to) {
@@ -213,20 +173,87 @@ function resample(input, from, to) {
   return out;
 }
 
-function start() {
+function onFrame(evt) {
+  if (typeof evt.data === "string") {
+    let m = null;
+    try { m = JSON.parse(evt.data); } catch { ev("↓ 非JSON文本帧"); return; }
+    const h = m.header || {}, p = m.payload || {};
+    if (p.output && p.output.sentence && p.output.sentence.heartbeat) { ev("↓ 心跳"); return; }
+    switch (h.event) {
+      case "task-started":
+        started = true;
+        state("识别中", "on");
+        ev("↓ task-started（task_id=" + (h.task_id || "?") + "），麦克风开始上行");
+        break;
+      case "result-generated": {
+        framesIn++;
+        const txt = transcriptFrom(p);
+        if (p.usage) showUsage(p.usage);
+        const div = document.createElement("div");
+        if (txt != null && txt !== "") {
+          framesWithText++;
+          const ended = p.output && p.output.sentence && p.output.sentence.sentence_end;
+          div.className = ended ? "fin" : "live";
+          div.textContent = (ended ? "✓ " : "… ") + txt;
+          $("transcript").appendChild(div);
+          $("transcript").scrollTop = $("transcript").scrollHeight;
+          ev("↓ result-generated：" + String(txt).slice(-40));
+        } else {
+          ev("↓ 识别帧 #" + framesIn + "（暂无文本）");
+        }
+        $("uFrames").textContent = framesIn;
+        break;
+      }
+      case "task-finished":
+        ev("↓ task-finished，usage=" + JSON.stringify(p.usage || null));
+        showUsage(p.usage);
+        if (framesIn === 0) ev("上游未返回识别帧（音频无内容或上游无回显）");
+        else if (framesWithText === 0) ev("识别帧 " + framesIn + " 个但均无文本（音频可能无语音内容）");
+        teardown(true);
+        break;
+      case "task-failed":
+        fail("task-failed: " + (h.error_code || "?") + " — " + (h.error_message || ""));
+        teardown(false);
+        break;
+      default:
+        if (p.usage) showUsage(p.usage);
+        ev("↓ " + (h.event || "(未知事件)"));
+    }
+  } else {
+    ev("↓ 二进制帧 " + evt.data.size + "B");
+  }
+}
+
+async function start() {
   saveCfg();
   $("err").textContent = ""; $("transcript").innerHTML = ""; $("events").innerHTML = "";
-  $("uDur").textContent = $("uIn").textContent = $("uOut").textContent = $("uBytes").textContent = "–";
-  bytesUp = 0; started = false; finishSent = false;
+  $("uDur").textContent = $("uIn").textContent = $("uOut").textContent = "–";
+  $("uFrames").textContent = "0"; $("uUp").textContent = "0"; $("uTime").textContent = "0";
+  bytesUp = 0; started = false; finishSent = false; tornDown = false; framesIn = 0; framesWithText = 0;
   const token = tokenEl.value.trim();
   if (!token) { fail("请先填 API Token（令牌页创建的 sk-...）"); return; }
+
+  // 手势栈内：先拿麦克风并 resume AudioContext，再连 WS（用户手势的临时激活可跨越 await）
+  state("申请麦克风…");
+  try {
+    await initMic();
+  } catch (e) {
+    fail("麦克风不可用：" + e.message + "（需 https 或 localhost，且允许权限）");
+    return;
+  }
+  ev("麦克风已接入（" + audio.sampleRate + "Hz → 16k PCM，state=" + audio.state + "）");
+
   taskId = crypto.randomUUID();
   state("连接中…");
   ws = new WebSocket(wsURL(), ["realtime", "openai-insecure-api-key." + token]);
   ws.onopen = () => {
     ev("已连接 " + wsURL());
     sessionStart = Date.now();
-    timer = setInterval(() => { $("uTime").textContent = ((Date.now() - sessionStart) / 1000).toFixed(0); }, 500);
+    timer = setInterval(() => {
+      $("uTime").textContent = ((Date.now() - sessionStart) / 1000).toFixed(0);
+      $("uUp").textContent = (bytesUp / 1024).toFixed(0);
+      $("uFrames").textContent = framesIn;
+    }, 500);
     send({ header: { action: "run-task", task_id: taskId, streaming: "duplex" },
            payload: { model: modelEl.value.trim(), task_group: "audio", task: "asr", function: "recognition",
                       parameters: { sample_rate: 16000, format: "pcm" }, input: {} } });
@@ -243,7 +270,7 @@ function stop() {
     state("收尾中…");
     send({ header: { action: "finish-task", task_id: taskId, streaming: "duplex" }, payload: { input: {} } });
     ev("已发送 finish-task，等待 task-finished…（10s 兜底）");
-    setTimeout(() => { if (ws) teardown(true); }, 10000);
+    setTimeout(() => { if (ws && !tornDown) teardown(true); }, 10000);
   } else teardown(false);
   $("stop").disabled = true;
 }
@@ -251,7 +278,7 @@ function stop() {
 function stopMic() {
   try { processor && processor.disconnect(); source && source.disconnect(); } catch {}
   stream && stream.getTracks().forEach(t => t.stop());
-  audio && audio.close(); audio = null;
+  audio && audio.close(); audio = null; stream = null; processor = null; source = null;
   $("level").style.width = "0";
 }
 
@@ -260,8 +287,11 @@ function teardown(normal) {
   stopMic();
   clearInterval(timer);
   if (ws) { try { ws.close(); } catch {} ws = null; }
-  teardownUI();
+  $("uUp").textContent = (bytesUp / 1024).toFixed(0);
+  $("uFrames").textContent = framesIn;
+  $("start").disabled = false; $("stop").disabled = true;
   if (normal) { state("已完成", "on"); ev("会话结束。到管理台「日志」核对 quota 与 asr_duration_seconds（H4）。"); }
+  else if (!$("state").className.includes("err")) state("未连接");
 }
 
 function teardownUI() {

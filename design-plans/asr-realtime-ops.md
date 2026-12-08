@@ -195,3 +195,8 @@ console.log("HTTP", res.status, (await res.text()).slice(0, 3000));
 | 禁用 key | `PUT /modelstudio/apikeys/{apiKeyId}/disable` |
 
 本地验收实例已用此流程铸 scoped key（9422324，仅两 ASR 模型可用）挂入渠道并完成真实百炼 E2E 对账；不再需要时禁用该 keyId 即可。
+
+### 6.3.2 厂商帧合同实测（2026-12-08 晚，真实上游）
+
+- **fun-asr-realtime 实测不回 usage**：`result-generated` 无 `usage` 字段、`task-finished` 的 `payload.output` 为空对象——凡真实会话（无语音内容或正常结束）均按 **`byte_estimate` 字节兜底**结算并在日志留 `fallback_reason` 审计行，属设计内路径（D-07），不是计费缺失。转写文本在 `payload.output.sentence.text`（分句进行中 `sentence_end=false`，完结 `true`；无语音内容时 text 为空串）。
+- 供应商 usage 回显存在会话间漂移（同日上午 qwen 会话曾回 9 个 usage 帧，晚间同模型同 workspace 复测为 0）：**两种情况网关均有设计内结算路径**（有 usage → 秒/Token 结算；无 → 字节兜底 + 审计），对账时以消耗日志的 `fallback_reason` 区分口径即可。
