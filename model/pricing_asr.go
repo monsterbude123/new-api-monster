@@ -9,7 +9,8 @@ import "github.com/QuantumNous/new-api/pkg/jsplugin"
 // settlement branch share this single source of truth. Family variants are
 // added here by hand once operations configures their pricing.
 var perSecondASRModels = map[string]struct{}{
-	"fun-asr-realtime": {},
+	"fun-asr-realtime":      {},
+	"seed-asr-realtime-2.0": {},
 }
 
 // IsPerSecondASRModel reports whether the model bills per second of speech.
