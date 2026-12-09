@@ -1,14 +1,15 @@
 package doubao_asr
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/realtimepipe"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
@@ -29,7 +30,7 @@ const defaultRealtimeEndpoint = "openspeech.bytedance.com/api/v3/speech-to-text/
 // defaultEndpointPath BaseUrl 只给主机段时拼接的缺省端点路径。
 const defaultEndpointPath = "/api/v3/speech-to-text/realtime"
 
-// Adaptor 实现 channel.Adaptor；DoResponse 管道见 doubao_policy.go（06-07 接管）。
+// Adaptor 实现 channel.Adaptor；事件协议 FramePolicy/UsageTap 见 doubao_policy.go。
 type Adaptor struct {
 }
 
@@ -71,9 +72,37 @@ func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, request
 	return channel.DoWssRequest(a, c, info, requestBody)
 }
 
-// DoResponse 06-06 骨架阶段显式未实现；06-07 豆包事件管道接管。
+// DoResponse 接管：运行豆包事件管道。上游连接在 info.TargetWs（DoRequest 已
+// 拨号），客户端连接在 info.ClientWs。上行事件零校验透传，tap 旁路采集
+// usage.audio_duration_ms（毫秒累计 → DurationSeconds）与转写文本，上游
+// error 事件经 EmitGatewayError 缝合成网关错误帧。
 func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (usage any, err *types.NewAPIError) {
-	return nil, types.NewError(fmt.Errorf("doubao asr: realtime relay pipe not implemented yet"), types.ErrorCodeBadResponse)
+	if info == nil || info.ClientWs == nil || info.TargetWs == nil {
+		return nil, types.NewError(errors.New("doubao asr: invalid websocket connection"), types.ErrorCodeBadResponse)
+	}
+	ctx := context.Background()
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+
+	tap := &doubaoUsageTap{}
+	pipe := realtimepipe.New(realtimepipe.Config{
+		Client:     info.ClientWs,
+		Target:     info.TargetWs,
+		Policy:     &doubaoFramePolicy{},
+		Tap:        tap,
+		ErrorFrame: buildDoubaoErrorFrame,
+		ErrorKind:  doubaoErrorKind,
+		Guards:     doubaoGuardConfig(),
+	})
+	tap.setPipe(pipe)
+
+	pipeErr := pipe.Run(ctx)
+	asrUsage, _ := tap.Usage()
+	if pipeErr != nil {
+		return &asrUsage, types.NewError(pipeErr, types.ErrorCodeBadResponse)
+	}
+	return &asrUsage, nil
 }
 
 func (a *Adaptor) GetModelList() []string {
