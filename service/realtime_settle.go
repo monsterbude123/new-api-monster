@@ -22,41 +22,41 @@ import (
 type RealtimeSettleFunc func(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage any) *types.NewAPIError
 
 // realtimeSettlers is the realtime settlement registry: one row per usage
-// payload family. It doubles as the fallback for channels whose ApiType has
-// no ApiType-keyed row below. relay/websocket.go only calls SettleRealtime /
-// SettleRealtimeOnError and carries no settlement logic.
+// payload family. It is the primary dispatch key: the payload type decides
+// the settler regardless of the channel's ApiType, so an ASR payload can
+// never be captured by an OpenAI-typed channel row. relay/websocket.go only
+// calls SettleRealtime / SettleRealtimeOnError and carries no settlement
+// logic.
 var realtimeSettlers = map[reflect.Type]RealtimeSettleFunc{
 	reflect.TypeFor[*dto.RealtimeUsage](): SettleOpenAIRealtime,
 	reflect.TypeFor[*dto.AsrUsage]():      SettleAsrRealtime,
 }
 
-// realtimeSettlersByApiType registers one row per realtime-speaking ApiType
-// (OCP seam 1, three families: OpenAI / ali bailian / Doubao). The ASR
-// families share one usage payload (dto.AsrUsage — ali bailian feeds it from
-// its upstream usage frames, Doubao converts usage.audio_duration_ms to
-// DurationSeconds in its tap), so they join by ApiType instead of payload
-// type and settle through the same PostAsrConsumeQuota strategy table. A new
-// realtime family that reuses an existing payload registers here; a new
-// payload shape adds a row to realtimeSettlers too.
+// realtimeSettlersByApiType is the fallback for usage payloads that have no
+// payload-type row above (OCP seam 1, three realtime-speaking families:
+// OpenAI / ali bailian / Doubao). It must never override the payload-type
+// routing: both layers point at the same settler for a family, and a row
+// here alone must not capture another family's payload (that regression
+// routed ASR usage into the OpenAI settler on an OpenAI-typed relay info).
 var realtimeSettlersByApiType = map[int]RealtimeSettleFunc{
 	constant.APITypeOpenAI:        SettleOpenAIRealtime,
 	constant.APITypeAliBailianASR: SettleAsrRealtime,
 	constant.APITypeVolcDoubaoASR: SettleAsrRealtime,
 }
 
-// lookupRealtimeSettler resolves the settler for one session: the ApiType
-// row wins when the channel registers one, otherwise the payload-type row
-// applies. Both layers point at the same settler for a family, so dispatch
-// never changes behavior — only which registration a new family must touch.
+// lookupRealtimeSettler resolves the settler for one session: the payload
+// type wins when the usage family registers one; the ApiType row applies
+// only to payloads without a payload-type row. Registered settlers still
+// fail closed on a payload they do not handle.
 func lookupRealtimeSettler(relayInfo *relaycommon.RelayInfo, usage any) (RealtimeSettleFunc, bool) {
+	settler, ok := realtimeSettlers[reflect.TypeOf(usage)]
+	if ok && settler != nil {
+		return settler, true
+	}
 	if relayInfo != nil {
 		if settler, ok := realtimeSettlersByApiType[relayInfo.ApiType]; ok && settler != nil {
 			return settler, true
 		}
-	}
-	settler, ok := realtimeSettlers[reflect.TypeOf(usage)]
-	if ok && settler != nil {
-		return settler, true
 	}
 	return nil, false
 }
