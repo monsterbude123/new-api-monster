@@ -1,8 +1,10 @@
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder
 
 WORKDIR /build/web
+# NPM_REGISTRY:CI 构建可覆盖(190 出网白名单无 npmjs,走 npmmirror);默认保持官方源
+ARG NPM_REGISTRY=https://registry.npmjs.org
 COPY web/package.json web/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN printf 'install.registry = "%s"\n' "$NPM_REGISTRY" > /root/bunfig.toml && bun install --frozen-lockfile
 COPY ./web ./
 COPY ./VERSION /build/VERSION
 RUN DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) bun run build
