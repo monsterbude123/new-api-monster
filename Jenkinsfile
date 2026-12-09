@@ -21,7 +21,9 @@ pipeline {
     }
     stage('Build image') {
       steps {
-        sh 'docker build --build-arg GOPROXY=https://goproxy.io,direct --build-arg NPM_REGISTRY=https://registry.npmmirror.com -t new-api:ci-$BUILD_NUMBER .'
+        // 基础镜像退化为无 digest 引用(命中本地预载,见 Dockerfile 头注);
+        // Go 依赖走 goproxy.io,bun 依赖走 npmmirror(190 白名单实测可达)
+        sh 'docker build --build-arg BUN_IMAGE=oven/bun:1.4.4 --build-arg GO_IMAGE=golang:1.26.10-alpine --build-arg BASE_IMAGE=debian:bookworm-slim --build-arg GOPROXY=https://goproxy.io,direct --build-arg NPM_REGISTRY=https://registry.npmmirror.com -t new-api:ci-$BUILD_NUMBER .'
       }
     }
     stage('Deploy') {
