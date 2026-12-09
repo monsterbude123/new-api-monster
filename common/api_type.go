@@ -19,6 +19,8 @@ func ChannelType2APIType(channelType int) (int, bool) {
 		apiType = constant.APITypeAli
 	case constant.ChannelTypeAliBailianASR:
 		apiType = constant.APITypeAliBailianASR
+	case constant.ChannelTypeVolcDoubaoASR:
+		apiType = constant.APITypeVolcDoubaoASR
 	case constant.ChannelTypeXunfei:
 		apiType = constant.APITypeXunfei
 	case constant.ChannelTypeAIProxyLibrary:

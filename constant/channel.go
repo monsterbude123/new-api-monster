@@ -62,6 +62,7 @@ const (
 	ChannelTypeVLLM           = 62
 	ChannelTypeSGLang         = 63
 	ChannelTypeAliBailianASR  = 64
+	ChannelTypeVolcDoubaoASR  = 65
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 
 )
@@ -204,6 +205,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeVLLM:           "vLLM",
 	ChannelTypeSGLang:         "SGLang",
 	ChannelTypeAliBailianASR:  "Ali Bailian ASR",
+	ChannelTypeVolcDoubaoASR:  "Doubao ASR",
 }
 
 func GetChannelTypeName(channelType int) string {
