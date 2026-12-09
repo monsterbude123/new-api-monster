@@ -31,9 +31,11 @@ pipeline {
         sh 'docker tag new-api:ci-$BUILD_NUMBER new-api:latest'
         // 一次性容器挂 docker.sock + 宿主 /data,compose 插值优先取 shell env 的 IMAGE_TAG_NEW_API
         //   → 只换镜像 tag,不改 /data/ai-gateway-2/.env(零文件覆盖)
+        // -p 必带:宿主容器由 deploy.sh -p ai-gateway-190-2 创建;不带则项目名=目录名 ai-gateway-2,
+        //   compose 视为全新创建 → 容器名冲突(build #3 实录)
         // --no-deps:不重建 redis-1902(healthy 且与镜像无关)
         // --force-recreate:190 为 compose v1,up -d 对已存在同名容器是 no-op,必带
-        sh 'docker run --rm --group-add 999 -v /var/run/docker.sock:/var/run/docker.sock -v /data:/data -e IMAGE_TAG_NEW_API=ci-$BUILD_NUMBER -w /data/ai-gateway-2 --entrypoint docker jenkins-190:2.541.3-r2 compose up -d --no-deps --force-recreate new-api-1 new-api-2'
+        sh 'docker run --rm --group-add 999 -v /var/run/docker.sock:/var/run/docker.sock -v /data:/data -e IMAGE_TAG_NEW_API=ci-$BUILD_NUMBER -w /data/ai-gateway-2 --entrypoint docker jenkins-190:2.541.3-r2 compose -p ai-gateway-190-2 up -d --no-deps --force-recreate new-api-1 new-api-2'
         // 节点重建换 IP,刷新常驻入口 30000 的 upstream 解析(graceful,零中断)
         sh 'docker exec nginx-190 nginx -s reload'
       }
