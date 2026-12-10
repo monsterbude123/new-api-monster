@@ -54,11 +54,12 @@ pipeline {
               docker inspect -f 'new-api-2 health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' new-api-2-190-2
               # 版本真值门禁:运行实例上报的 version 必须等于仓库 VERSION 文件,
               # 不一致 = 忘记 bump 或注入链路断了 —— 构建直接失败,不让假版本上线
+              # (比较两侧都规约成纯值,避开 groovy→shell 的引号转义坑)
               expected=$(cat VERSION)
-              got1=$(docker exec new-api-1-190-2 wget -q -O - http://localhost:3000/api/status 2>/dev/null | grep -o '"version":"[^"]*"' | head -1)
-              got2=$(docker exec new-api-2-190-2 wget -q -O - http://localhost:3000/api/status 2>/dev/null | grep -o '"version":"[^"]*"' | head -1)
+              got1=$(docker exec new-api-1-190-2 wget -q -O - http://localhost:3000/api/status 2>/dev/null | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4)
+              got2=$(docker exec new-api-2-190-2 wget -q -O - http://localhost:3000/api/status 2>/dev/null | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4)
               echo "version expected=$expected node1=$got1 node2=$got2"
-              if [ "$got1" != "\"version\":\"$expected\"" ] || [ "$got2" != "\"version\":\"$expected\"" ]; then
+              if [ "$got1" != "$expected" ] || [ "$got2" != "$expected" ]; then
                 echo "VERSION MISMATCH: running binary does not report VERSION file value"; exit 1
               fi
               exit 0
