@@ -23,7 +23,8 @@ pipeline {
       steps {
         // 基础镜像退化为无 digest 引用(命中本地预载,见 Dockerfile 头注);
         // Go 依赖走 goproxy.io,bun 依赖走 npmmirror(190 白名单实测可达)
-        sh 'docker build --build-arg BUN_IMAGE=oven/bun:1.4.4 --build-arg GO_IMAGE=golang:1.26.10-alpine --build-arg BASE_IMAGE=debian:bookworm-slim --build-arg GOPROXY=https://goproxy.io,direct --build-arg NPM_REGISTRY=https://registry.npmmirror.com -t new-api:ci-$BUILD_NUMBER .'
+        // 版本真值门禁:VERSION 文件即界面显示号来源,构建日志强制回显可核对
+        sh 'echo "building version=$(cat VERSION) commit=$(git rev-parse --short HEAD)" && docker build --build-arg BUN_IMAGE=oven/bun:1.4.4 --build-arg GO_IMAGE=golang:1.26.10-alpine --build-arg BASE_IMAGE=debian:bookworm-slim --build-arg GOPROXY=https://goproxy.io,direct --build-arg NPM_REGISTRY=https://registry.npmmirror.com -t new-api:ci-$BUILD_NUMBER .'
       }
     }
     stage('Deploy') {
@@ -51,6 +52,15 @@ pipeline {
               echo "both nodes OK after ${i} tries"
               docker inspect -f 'new-api-1 health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' new-api-1-190-2
               docker inspect -f 'new-api-2 health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' new-api-2-190-2
+              # 版本真值门禁:运行实例上报的 version 必须等于仓库 VERSION 文件,
+              # 不一致 = 忘记 bump 或注入链路断了 —— 构建直接失败,不让假版本上线
+              expected=$(cat VERSION)
+              got1=$(docker exec new-api-1-190-2 wget -q -O - http://localhost:3000/api/status 2>/dev/null | grep -o '"version":"[^"]*"' | head -1)
+              got2=$(docker exec new-api-2-190-2 wget -q -O - http://localhost:3000/api/status 2>/dev/null | grep -o '"version":"[^"]*"' | head -1)
+              echo "version expected=$expected node1=$got1 node2=$got2"
+              if [ "$got1" != "\"version\":\"$expected\"" ] || [ "$got2" != "\"version\":\"$expected\"" ]; then
+                echo "VERSION MISMATCH: running binary does not report VERSION file value"; exit 1
+              fi
               exit 0
             fi
             sleep 5
