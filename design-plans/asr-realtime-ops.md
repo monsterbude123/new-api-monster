@@ -95,6 +95,14 @@ ASR_E2E_CONCURRENCY=20 go test ./relay/channel/ali_bailian_asr/ -run RealUpstrea
 
 `web/public/asr-realtime-playground.html` 随前端构建伺服于 **`/asr-realtime-playground.html`**：填网关地址 + API Token（sk-…，仅存本机 localStorage）+ 模型 → 点「开始识别」说话，页面展示 task-started / 实时转写 / task-finished usage / task-failed 错误码。鉴权走 WS 子协议 `openai-insecure-api-key.<token>`（TokenAuth 既有通道，token 不进 URL；middleware/auth.go）。音频：麦克风 16k PCM16 白名单直推。结束后按 §3.1 的 H4 口径三方对账：页面用量 vs 网关消耗日志（quota、`asr_duration_seconds`）vs 百炼账单。麦克风需安全上下文（https/localhost）；模型未配价时网关 fail-closed 拒连属预期（D-03）。
 
+**部署后计费冒烟（2026-12-10 新增，每次换库/重部署必做）**：任选一模型在验收页跑一次 ≥10 秒真实语音，三查——
+
+1. 日志页出现**消费**行（type=消费、quota>0、明细含计费口径：表达式模型带 `billing_mode=tiered_expr`，按秒模型带 `asr_duration_seconds`）；
+2. **无新增失败行**（正常收尾不记失败；失败行=定价缺失 `model_price_error` 或客户端协议族用错 `header.action`）；
+3. 余额减少量 = 用量 × 单价（分毫对账）。
+
+三者缺一即定价/部署未生效，按 §6 引言核对载体后重配再冒烟。
+
 ## 4. 并发验收记录（fake-upstream 层）
 
 - 入口：适配器直驱（`relay/channel/ali_bailian_asr/load_test.go` TestAsrConcurrentSessions），前置中间件语义由既有中间件/集成测试承载。
@@ -116,6 +124,12 @@ H2/H3/H4/H5 已具备 env 门控 harness（§3.1，`relay/channel/ali_bailian_as
 
 ## 6. 定价换算与管理台配置（pricing）
 
+> **定价载体（2026-12-10 更新，上游合并引入计费表达式系统后）**：两个载体并存，按模型族选择——
+>
+> - **按 token 的 ASR 模型（qwen 系）**：首选**控制台「模型定价」页的计费表达式**（USD 真价格，无需 ÷2 换算）：`tier("base", p * <输入USD/M> + c * <输出USD/M>)`。qwen-3.1 按 6 元/M 挂牌即 `tier("base", p * 0.8333 + c * 0.625)`。结算走冻结快照（`TryTieredSettle`），与全站 token 计价同链路；ASR 结算已接入该载体（2026-12-10 修复，此前只读旧倍率表导致定价 UI 配置对 ASR 不生效、会话全量 fail-closed）。旧版倍率载体仍兼容但已弃用，勿双载体并存。
+> - **按秒的 ASR 模型（fun-asr / seed-asr 系）**：仍走**旧版「模型固定价格 ModelPrice」**（USD/秒）。定价 UI 的 token 表达式在按秒族会被 fail-closed 拒绝（token 表达式对时长计价模型恒为零，防白嫖）；按次 `fixed()` 表达式在 realtime 端点准入即拒。
+> - **fail-closed 口径（D-03）**：模型无可用计费配置时拒绝结算、零计费、只落失败日志（预扣费接线 G-06-2 后提前到建连拒绝）。**计费配置是环境态数据，不随代码走——换库/重部署后必须重配并按 §3.2 冒烟。**
+
 ### 6.1 换算公式与示例值
 
 统一公式：**人民币挂牌价 ÷ 汇率 7.2 = USD 价**。按秒模型直接落 ModelPrice（USD/秒）；按 token 模型换算为倍率（倍率 1 ≡ 2 USD/M tokens，故 ModelRatio = USD/M ÷ 2）。
@@ -130,7 +144,7 @@ fun-asr 系填价后由 `billing_usage_schema.seconds` 在定价页展示为「�
 
 ### 6.2 管理台应用路径与 PUT /api/option/ 载荷示例
 
-路径：**系统设置 → 倍率设置 → 模型价格 / 模型倍率 / 补全倍率** 三处 JSON 编辑框。
+路径：**系统设置 → 倍率设置 → 模型价格 / 模型倍率 / 补全倍率** 三处 JSON 编辑框（旧载体；按秒族的 ModelPrice 仍走这里。按 token 的 qwen 系改走「模型定价」页表达式，见 §6 引言）。
 
 注意：三处 JSON 均为**整表替换**（后端 `LoadFromJsonString` 全量覆盖，非单键 patch）。先从编辑框（或 `GET /api/option/`）取当前全量 JSON，追加条目后整体提交；漏带旧条目会把既有定价清空。API 直更（管理员会话）：
 

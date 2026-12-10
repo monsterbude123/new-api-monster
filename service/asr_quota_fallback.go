@@ -1,11 +1,13 @@
 package service
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -76,16 +78,18 @@ func EstimateAsrFallbackSeconds(facts AsrFallbackFacts) (float64, string) {
 }
 
 // PostAsrConsumeQuota settles one finished ASR realtime session through the
-// strategy table (service/asr_quota.go): per-second models bill capped
-// speech duration at the USD-per-second price, token models bill upstream
-// tokens at the configured ratios. When the session produced no upstream
-// usage at all (empty AsrUsage.Source), the graded fallback duration stands
-// in and its reason is recorded. A per-second model whose upstream duration
-// is non-positive settles at zero with an audit line instead of entering the
-// ratio map — AddOtherRatio would silently drop such a value and hide the
-// anomaly (D-06). Fail-closed pricing returns an error and bills nothing
-// (D-03). It never charges a negative amount: every conversion saturates
-// through QuotaFromDecimalChecked with the clamp audited.
+// strategy table (service/asr_quota.go): expression-priced models settle the
+// frozen snapshot via TryTieredSettle (the same pre-consume the standard
+// relay path prepared), per-second models bill capped speech duration at the
+// USD-per-second price, token models bill upstream tokens at the configured
+// ratios. When the session produced no upstream usage at all (empty
+// AsrUsage.Source), the graded fallback duration stands in and its reason is
+// recorded. A per-second model whose upstream duration is non-positive
+// settles at zero with an audit line instead of entering the ratio map —
+// AddOtherRatio would silently drop such a value and hide the anomaly (D-06).
+// Fail-closed pricing returns an error and bills nothing (D-03). It never
+// charges a negative amount: every conversion saturates through
+// QuotaFromDecimalChecked with the clamp audited.
 func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.AsrUsage, fallback AsrFallbackFacts) error {
 	modelName := relayInfo.OriginModelName
 	strategy, err := resolveAsrBillingStrategy(relayInfo)
@@ -142,7 +146,31 @@ func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usa
 
 	quota := 0
 	completionRatio := 0.0
-	if strategy.perSecond {
+	var tieredResult *billingexpr.TieredResult
+	switch {
+	case strategy.tiered:
+		// The 模型定价 UI's expression is the billing contract: evaluate the
+		// frozen snapshot on the session's actual tokens (PostWssConsumeQuota
+		// precedent). A session without upstream usage converts the fallback
+		// duration at the shared duration→token rate first, so forwarded
+		// audio never rides free on a token-priced expression.
+		if !usageKnown {
+			tokens, clamp := AudioDurationMsToTokens(int64(durationSeconds * 1000))
+			noteQuotaClamp(relayInfo, clamp)
+			inputTokens, outputTokens = tokens, 0
+		}
+		tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, billingexpr.TokenParams{
+			P:   float64(inputTokens),
+			C:   float64(outputTokens),
+			Len: float64(inputTokens),
+		})
+		if !tieredOk {
+			return fmt.Errorf("ASR model %s bills by pricing expression but no billing snapshot was prepared", modelName)
+		}
+		quota = tieredQuota
+		tieredResult = tieredRes
+		logContent = append(logContent, common.NewMessage("ASR billed by pricing expression", nil))
+	case strategy.perSecond:
 		// D-06: a non-positive upstream duration never enters the ratio map;
 		// settle zero and say why on the log.
 		if usageKnown && usage.DurationSeconds <= 0 {
@@ -167,7 +195,7 @@ func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usa
 				"group_ratio":      strategy.groupRatio,
 			}))
 		}
-	} else {
+	default:
 		completionRatio = ratio_setting.GetCompletionRatio(modelName)
 		if !usageKnown {
 			// No upstream tokens either: the graded duration converts at the
@@ -200,6 +228,9 @@ func PostAsrConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usa
 	}
 
 	other := GenerateTextOtherInfo(ctx, relayInfo, strategy.modelRatio, strategy.groupRatio, completionRatio, 0, 0.0, strategy.modelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
+	if strategy.tiered {
+		InjectTieredBillingInfo(other, relayInfo, tieredResult)
+	}
 	other.SetPublic("ws", true)
 	if durationSeconds > 0 {
 		other.SetPublic("asr_duration_seconds", durationSeconds)

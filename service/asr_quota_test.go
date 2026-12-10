@@ -7,8 +7,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 
@@ -294,6 +297,102 @@ func TestAsrConsumeFailClosed(t *testing.T) {
 			assert.Empty(t, logs, "fail-closed sessions must not write a consume log")
 		})
 	}
+}
+
+// TestAsrConsumeTieredExpression covers the pricing-expression row (the
+// 模型定价 UI's tiered_expr mode): settlement evaluates the frozen snapshot
+// on the session's actual tokens, a usage-less session estimates its input
+// tokens from the fallback duration, a duration-only family with a token
+// expression is refused, and a missing snapshot fails closed.
+func TestAsrConsumeTieredExpression(t *testing.T) {
+	db, logDB := setupAsrConsumeTest(t)
+
+	configureAsrTieredModel := func(t *testing.T, modelName string) {
+		t.Helper()
+		oldModes := map[string]string{"billing_setting.billing_mode": `{"` + modelName + `":"tiered_expr"}`}
+		oldExprs := map[string]string{"billing_setting.billing_expr": `{"` + modelName + `":"tier(\"base\", p * 0.4 + c * 0.75)"}`}
+		require.NoError(t, config.GlobalConfig.LoadFromDB(oldModes))
+		require.NoError(t, config.GlobalConfig.LoadFromDB(oldExprs))
+		t.Cleanup(func() {
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+				"billing_setting.billing_mode": `{"` + modelName + `":""}`,
+				"billing_setting.billing_expr": `{"` + modelName + `":""}`,
+			}))
+		})
+	}
+
+	asrTieredSnapshot := func(modelName string) *billingexpr.BillingSnapshot {
+		expr := `tier("base", p * 0.4 + c * 0.75)`
+		return &billingexpr.BillingSnapshot{
+			BillingMode:  billing_setting.BillingModeTieredExpr,
+			ModelName:    modelName,
+			ExprString:   expr,
+			ExprHash:     billingexpr.ExprHashString(expr),
+			GroupRatio:   1,
+			QuotaPerUnit: common.QuotaPerUnit,
+		}
+	}
+
+	t.Run("bills actual tokens through the snapshot", func(t *testing.T) {
+		configureAsrTieredModel(t, "asr-expr-model")
+		ctx, info, user := newAsrConsumeSession(t, db, "asr-expr-model", hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}})
+		info.TieredBillingSnapshot = asrTieredSnapshot("asr-expr-model")
+
+		// 1000 input and 500 output tokens at $0.4 / $0.75 per 1M tokens:
+		// (1000*0.4 + 500*0.75) / 1e6 * 500000 = 387.5 → 388 (half-away).
+		err := PostAsrConsumeQuota(ctx, info, &dto.AsrUsage{InputTokens: 1000, OutputTokens: 500, Source: dto.AsrUsageSourceStream}, AsrFallbackFacts{})
+		require.NoError(t, err)
+
+		row := asrConsumeLogRow(t, logDB, user.Id)
+		assert.Equal(t, 388, row.Quota)
+		assert.Equal(t, 1000, row.PromptTokens)
+		assert.Equal(t, 500, row.CompletionTokens)
+		other := asrConsumeLogOther(t, row)
+		assert.Equal(t, "tiered_expr", other["billing_mode"])
+		assert.Equal(t, "base", other["matched_tier"])
+	})
+
+	t.Run("usage-less session estimates input tokens from the fallback duration", func(t *testing.T) {
+		configureAsrTieredModel(t, "asr-expr-model")
+		ctx, info, user := newAsrConsumeSession(t, db, "asr-expr-model", hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}})
+		info.TieredBillingSnapshot = asrTieredSnapshot("asr-expr-model")
+
+		// 30 s flat estimate → 500 input tokens at the shared 1000 tokens/min
+		// rate → 500*0.4 / 1e6 * 500000 = 100. A nil usage payload keeps the
+		// caller-supplied fallback facts authoritative.
+		err := PostAsrConsumeQuota(ctx, info, nil, AsrFallbackFacts{ConnectionSeconds: 30, DeclaredFormat: "mp3"})
+		require.NoError(t, err)
+
+		row := asrConsumeLogRow(t, logDB, user.Id)
+		assert.Equal(t, 100, row.Quota)
+		assert.Equal(t, 500, row.PromptTokens)
+	})
+
+	t.Run("per-second family with a token expression is refused", func(t *testing.T) {
+		configureAsrTieredModel(t, "fun-asr-realtime")
+		ctx, info, user := newAsrConsumeSession(t, db, "fun-asr-realtime", hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}})
+
+		err := PostAsrConsumeQuota(ctx, info, &dto.AsrUsage{DurationSeconds: 2.5, Source: dto.AsrUsageSourceFinal}, AsrFallbackFacts{})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "bills per second; configure a per-second ModelPrice")
+
+		var logs []model.Log
+		require.NoError(t, logDB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeConsume).Find(&logs).Error)
+		assert.Empty(t, logs, "refused sessions must not write a consume log")
+	})
+
+	t.Run("tiered mode without a snapshot fails closed", func(t *testing.T) {
+		configureAsrTieredModel(t, "asr-expr-model")
+		ctx, info, user := newAsrConsumeSession(t, db, "asr-expr-model", hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}})
+
+		err := PostAsrConsumeQuota(ctx, info, &dto.AsrUsage{InputTokens: 1000, OutputTokens: 500, Source: dto.AsrUsageSourceStream}, AsrFallbackFacts{})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no billing snapshot was prepared")
+
+		var logs []model.Log
+		require.NoError(t, logDB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeConsume).Find(&logs).Error)
+		assert.Empty(t, logs, "fail-closed sessions must not write a consume log")
+	})
 }
 
 // TestAsrConsumeSaturationClamp verifies a saturated settle conversion clamps

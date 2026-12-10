@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -32,30 +33,43 @@ func asrDurationCapSeconds() float64 {
 }
 
 // asrBillingStrategy is one resolved row of the ASR settlement strategy
-// table (D-04): per-second models bill capped speech duration at the
-// USD-per-second ModelPrice, every other ASR model bills upstream tokens at
-// the configured model ratio. Both apply the group ratio.
+// table (D-04): models priced by a billing expression (the 模型定价 UI)
+// settle through the frozen snapshot, per-second models bill capped speech
+// duration at the USD-per-second ModelPrice, and every other ASR model bills
+// upstream tokens at the configured model ratio. All rows apply the group
+// ratio.
 type asrBillingStrategy struct {
-	perSecond  bool
+	tiered     bool    // pricing-expression row: settle via TryTieredSettle
+	perSecond  bool    // USD-per-second row
 	modelPrice float64 // USD per second, per-second rows only
 	modelRatio float64 // quota per token, token rows only
 	groupRatio float64
 }
 
 // resolveAsrBillingStrategy resolves the settlement semantics for one ASR
-// session. Predicate order is fixed: seconds → token → fail-closed. The
-// returned error names why the model cannot bill an ASR session; callers
-// must fail closed instead of settling for free (D-03). GetModelRatio's
-// ok=false return means unconfigured (its 37.5 companion value is the
-// self-use fallback, never a configured price).
+// session. Predicate order is fixed: expression → seconds → token →
+// fail-closed. The returned error names why the model cannot bill an ASR
+// session; callers must fail closed instead of settling for free (D-03).
+// GetModelRatio's ok=false return means unconfigured (its 37.5 companion
+// value is the self-use fallback, never a configured price).
 func resolveAsrBillingStrategy(relayInfo *relaycommon.RelayInfo) (asrBillingStrategy, error) {
 	modelName := relayInfo.OriginModelName
 	perSecond := model.IsPerSecondASRModel(modelName)
 	price, priceOK := ratio_setting.GetModelPrice(modelName, false)
 	modelRatio, ratioOK, _ := ratio_setting.GetModelRatio(modelName)
 	usePrice := relayInfo.PriceData.UsePrice
+	tieredExpr := billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
 
 	switch {
+	case tieredExpr && perSecond:
+		// A token expression cannot bill a duration-only family: with no
+		// upstream tokens it evaluates to zero and the session rides free.
+		return asrBillingStrategy{}, fmt.Errorf("ASR model %s bills per second; configure a per-second ModelPrice instead of a token pricing expression", modelName)
+	case tieredExpr:
+		// The 模型定价 UI's expression is the billing contract; settlement
+		// evaluates the snapshot the standard pre-consume froze. No legacy
+		// ratio or price participates on this row.
+		return asrBillingStrategy{tiered: true, groupRatio: relayInfo.PriceData.GroupRatioInfo.GroupRatio}, nil
 	case perSecond && priceOK:
 		// Seconds wins even when the model also carries a ratio or a UsePrice
 		// flag: ModelPrice is the USD-per-second carrier for this family.
