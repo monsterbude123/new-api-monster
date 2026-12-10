@@ -126,21 +126,25 @@ H2/H3/H4/H5 已具备 env 门控 harness（§3.1，`relay/channel/ali_bailian_as
 
 > **定价载体（2026-12-10 更新，上游合并引入计费表达式系统后）**：两个载体并存，按模型族选择——
 >
-> - **按 token 的 ASR 模型（qwen 系）**：首选**控制台「模型定价」页的计费表达式**（USD 真价格，无需 ÷2 换算）：`tier("base", p * <输入USD/M> + c * <输出USD/M>)`。qwen-3.1 按 6 元/M 挂牌即 `tier("base", p * 0.8333 + c * 0.625)`。结算走冻结快照（`TryTieredSettle`），与全站 token 计价同链路；ASR 结算已接入该载体（2026-12-10 修复，此前只读旧倍率表导致定价 UI 配置对 ASR 不生效、会话全量 fail-closed）。旧版倍率载体仍兼容但已弃用，勿双载体并存。
+> - **按 token 的 ASR 模型（qwen 系）**：首选**控制台「模型定价」页的计费表达式**（USD 真价格，无需 ÷2 换算）：`tier("base", p * <输入USD/M> + c * <输出USD/M>)`。qwen-3.1-asr-flash-streaming 官方价（北京按量付费，2026-12-10 业务部提供官方定价页截图）为**输入 0.8 元/M、输出 2.7 元/M**，折 USD 即 `tier("base", p * 0.1111 + c * 0.375)`。结算走冻结快照（`TryTieredSettle`），与全站 token 计价同链路；ASR 结算已接入该载体（2026-12-10 修复，此前只读旧倍率表导致定价 UI 配置对 ASR 不生效、会话全量 fail-closed）。旧版倍率载体仍兼容但已弃用，勿双载体并存。
 > - **按秒的 ASR 模型（fun-asr / seed-asr 系）**：仍走**旧版「模型固定价格 ModelPrice」**（USD/秒）。定价 UI 的 token 表达式在按秒族会被 fail-closed 拒绝（token 表达式对时长计价模型恒为零，防白嫖）；按次 `fixed()` 表达式在 realtime 端点准入即拒。
 > - **fail-closed 口径（D-03）**：模型无可用计费配置时拒绝结算、零计费、只落失败日志（预扣费接线 G-06-2 后提前到建连拒绝）。**计费配置是环境态数据，不随代码走——换库/重部署后必须重配并按 §3.2 冒烟。**
 
 ### 6.1 换算公式与示例值
 
-统一公式：**人民币挂牌价 ÷ 汇率 7.2 = USD 价**。按秒模型直接落 ModelPrice（USD/秒）；按 token 模型换算为倍率（倍率 1 ≡ 2 USD/M tokens，故 ModelRatio = USD/M ÷ 2）。
+统一公式：**人民币挂牌价 ÷ 汇率 7.2 = USD 价**。按秒模型直接落 ModelPrice（USD/秒）；按 token 模型换算为表达式系数（USD/M）或旧倍率（倍率 1 ≡ 2 USD/M tokens）。
 
-| 模型 | 挂牌价（人民币） | 换算 | 管理台载体 | 填入值 |
+> **⚠ 更正（2026-12-10）**：本节早前记录的「qwen 输入 6 元/M、输出≈输入×0.75」**有误**，以官方定价页为准（业务部提供的北京按量付费截图）：**输入 0.8 元/M、输出 2.7 元/M**；官方输入折算口径为**每秒音频 ≈ 25 token**，输出按正常人语速 250 token/min 估算，合计 **0.001875 元/min**。
+
+| 模型 | 官方挂牌价（中国内地/北京按量） | 换算（÷7.2） | 管理台载体 | 填入值 |
 | --- | --- | --- | --- | --- |
-| fun-asr-realtime | 0.00033 元/秒 | 0.00033 ÷ 7.2 = 0.0000458 USD/秒 | ModelPrice（USD/秒） | `0.0000458` |
-| qwen-audio-3.1-asr-flash-streaming（输入） | 6 元/M tokens | 6 ÷ 7.2 = 0.8333 USD/M → ÷2 | ModelRatio | `0.4167` |
-| qwen-audio-3.1-asr-flash-streaming（输出） | — | 输出 ≈ 输入 × 0.75 | CompletionRatio | `0.75` |
+| qwen-audio-3.1-asr-flash-streaming 输入 | 0.8 元/M tokens | 0.1111 USD/M | 定价 UI 表达式 p 系数 | `tier("base", p * 0.1111 + c * 0.375)` |
+| qwen-audio-3.1-asr-flash-streaming 输出 | 2.7 元/M tokens | 0.375 USD/M | 同上 c 系数 | （旧载体：ModelRatio `0.0556` + CompletionRatio `3.375`） |
+| fun-asr-realtime | 0.00033 元/秒（官方实时语音识别页价格行已核） | 0.0000458 USD/秒 | ModelPrice（USD/秒，旧载体） | `0.0000458` |
 
-fun-asr 系填价后由 `billing_usage_schema.seconds` 在定价页展示为「语音识别单价」（D-13）；qwen-3.1 系走原生倍率展示（completion_ratio=0.75）。计费 fail-closed（D-03）：模型未配价即拒绝建连，属预期行为。
+时长上限查证（2026-12-10，官方 [实时语音识别文档](https://help.aliyun.com/zh/model-studio/real-time-speech-recognition) 规格表逐字核验）：qwen-audio-3.1-asr-flash-streaming 与 fun-asr-realtime 的「音频大小/时长」官方口径均为**「不限」**——文档与网关侧的「单连接 ≤ 1 小时」是**网关自设防护**（D-06：`MaxTaskDurationSeconds`/`MaxAsrAudioSeconds`=3600s），**不是厂商限制**；对外口径与反代配置（§2）按网关上限表述即可。
+
+fun-asr 系填价后由 `billing_usage_schema.seconds` 在定价页展示为「语音识别单价」（D-13）。计费 fail-closed（D-03）：模型未配价即拒绝结算、零计费（预扣费接线 G-06-2 后提前到建连拒绝）。
 
 ### 6.2 管理台应用路径与 PUT /api/option/ 载荷示例
 
@@ -153,13 +157,13 @@ fun-asr 系填价后由 `billing_usage_schema.seconds` 在定价页展示为「�
 curl -X PUT 'https://<网关>/api/option/' -H 'Authorization: Bearer <admin-token>' -H 'Content-Type: application/json' \
   -d '{"key":"ModelPrice","value":"{\"fun-asr-realtime\":0.0000458}"}'
 
-# 模型倍率：qwen-audio-3.1-asr-flash-streaming 输入价
+# 模型倍率：qwen-audio-3.1-asr-flash-streaming 输入价（官方 0.8 元/M ÷7.2 ÷2，2026-12-10 更正）
 curl -X PUT 'https://<网关>/api/option/' -H 'Authorization: Bearer <admin-token>' -H 'Content-Type: application/json' \
-  -d '{"key":"ModelRatio","value":"{\"qwen-audio-3.1-asr-flash-streaming\":0.4167}"}'
+  -d '{"key":"ModelRatio","value":"{\"qwen-audio-3.1-asr-flash-streaming\":0.0556}"}'
 
-# 补全倍率：qwen-audio-3.1-asr-flash-streaming 输出 = 输入 × 0.75
+# 补全倍率：qwen-audio-3.1-asr-flash-streaming 输出 2.7 元/M ÷ 输入 0.8 元/M = 3.375
 curl -X PUT 'https://<网关>/api/option/' -H 'Authorization: Bearer <admin-token>' -H 'Content-Type: application/json' \
-  -d '{"key":"CompletionRatio","value":"{\"qwen-audio-3.1-asr-flash-streaming\":0.75}"}'
+  -d '{"key":"CompletionRatio","value":"{\"qwen-audio-3.1-asr-flash-streaming\":3.375}"}'
 ```
 
 `value` 是整表 JSON 的**字符串**形态（option 表按字符串存储）。控制台操作等价：在对应 JSON 编辑框粘贴含新条目的全量 JSON → 保存。更新后到定价页确认两模型分别显示秒单价与 token 双价，再按 §3 灰度。
