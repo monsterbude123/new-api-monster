@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -164,6 +165,14 @@ func (p *RetryParam) ResetRetryNextTry() {
 //
 //	Retry=3: GroupB, priority1 (startRetryIndex=2, priorityRetry=1)
 //	         分组B, 优先级1
+//
+// Within one group the ladder no longer blindly follows the retry counter: as
+// long as the request has prior attempts (the use_channel trail), the highest
+// priority tier that still holds an untried channel is spent first — a tier
+// with several channels yields all of them before the selection descends (同层
+// 渠道先试完再降层). The legacy retry-index layer still decides once every
+// candidate is tried (re-rolls) or an affinity hop shifted the index; see
+// model.GetRandomSatisfiedChannel for the exact tier arithmetic.
 func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, error) {
 	filters := GetChannelConstraints(param.Ctx).Filters
 	affinityRetryOffset := param.Ctx.GetInt(ginKeyChannelAffinityRetryOffset)
@@ -171,6 +180,21 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	// handed to every selector call below so both the auto-group legs and the
 	// direct pick skip already-saturated channels within this request.
 	excluded := param.SaturatedExclusions()
+	// tried = the channels this request already attempted (the use_channel
+	// trail; AppendUsedChannel registers each pick right after selection, so a
+	// selection call always sees the previous attempts only). The selector
+	// spends untried same-tier siblings before descending a priority layer;
+	// model.GetRandomSatisfiedChannel owns the tier arithmetic. The
+	// affinity-pinned channel is exempt (id 0 when absent): prefer mode expects
+	// the ladder to revisit it at its tier position, so it never counts as
+	// "spent".
+	var tried []int
+	affinityChannelID := param.Ctx.GetInt(ginKeyChannelAffinityChannelID)
+	for _, channelID := range param.Ctx.GetStringSlice("use_channel") {
+		if id, err := strconv.Atoi(channelID); err == nil && id != affinityChannelID {
+			tried = append(tried, id)
+		}
+	}
 
 	if param.TokenGroup == "auto" {
 		userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
@@ -209,6 +233,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				param.ModelName,
 				priorityRetry,
 				filters,
+				tried,
 				excluded...,
 			)
 			if groupErr != nil {
@@ -260,6 +285,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		param.ModelName,
 		max(param.GetRetry()-affinityRetryOffset, 0),
 		filters,
+		tried,
 		excluded...,
 	)
 	if err != nil {

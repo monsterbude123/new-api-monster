@@ -2,9 +2,12 @@ package service
 
 import (
 	"fmt"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -208,4 +211,65 @@ export function parseTaskResult() { return {}; }
 	require.Len(t, filters, 1)
 	assert.Equal(t, "route-alpha", filters[0].TaskPluginKey)
 	assert.Equal(t, []string{"route-alpha", "route-beta"}, filters[0].TaskPluginKeys)
+}
+
+// TestCacheGetRandomSatisfiedChannelExhaustsTiersBeforeDescending pins the
+// tier-exhaustion contract end to end, mirroring the relay retry loop: every
+// attempt registers through AppendUsedChannel (the use_channel trail the
+// selector reads as its tried set), so the ladder must spend all untried
+// channels of the highest priority tier before descending. Two channels share
+// priority 20 and two share priority 10; the expected chain is
+// [top sibling] → [other top sibling] → [bottom] → [other bottom sibling] →
+// [bottom re-roll once every candidate is tried].
+func TestCacheGetRandomSatisfiedChannelExhaustsTiersBeforeDescending(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	const modelName = "tier-exhaustion-model"
+	weight := uint(10)
+	priorities := map[int]int64{2301: 20, 2302: 20, 2311: 10, 2312: 10}
+	for id, priority := range priorities {
+		require.NoError(t, db.Create(&model.Channel{
+			Id: id, Type: constant.ChannelTypeOpenAI, Key: fmt.Sprintf("key-%d", id),
+			Status: common.ChannelStatusEnabled, Name: fmt.Sprintf("channel-%d", id),
+			Weight: &weight, Models: modelName, Group: "default", Priority: &priority,
+		}).Error)
+		require.NoError(t, db.Create(&model.Ability{
+			Group: "default", Model: modelName, ChannelId: id, Enabled: true,
+			Priority: &priority, Weight: weight,
+		}).Error)
+	}
+	model.InitChannelCache()
+
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+	retry := 0
+	param := &RetryParam{Ctx: ctx, TokenGroup: "default", ModelName: modelName, RequestPath: "/v1/chat/completions", Retry: &retry}
+
+	siblingOf := func(ids []int, picked int) int {
+		if ids[0] == picked {
+			return ids[1]
+		}
+		return ids[0]
+	}
+	top, bottom := []int{2301, 2302}, []int{2311, 2312}
+
+	var attempts []int
+	for range 5 {
+		chosen, _, err := CacheGetRandomSatisfiedChannel(param)
+		require.NoError(t, err)
+		require.NotNil(t, chosen, "attempt %d must find a channel", len(attempts))
+		attempts = append(attempts, chosen.Id)
+		AppendUsedChannel(ctx, chosen.Id)
+		param.IncreaseRetry()
+	}
+
+	require.Len(t, attempts, 5)
+	assert.Contains(t, top, attempts[0], "attempt 1 must land in the top tier")
+	assert.Equal(t, siblingOf(top, attempts[0]), attempts[1],
+		"attempt 2 must take the untried top-tier sibling before descending")
+	assert.Contains(t, bottom, attempts[2], "attempt 3 must descend to the bottom tier")
+	assert.Equal(t, siblingOf(bottom, attempts[2]), attempts[3],
+		"attempt 4 must take the untried bottom-tier sibling")
+	assert.Contains(t, bottom, attempts[4],
+		"attempt 5 must re-roll within the bottom tier once every candidate is tried")
 }

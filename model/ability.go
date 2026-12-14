@@ -127,11 +127,19 @@ func getChannelQuery(group string, model string, retry int) (*gorm.DB, error) {
 // priority list is built, so the layer mapping and its retry clamp fall back
 // over the remaining candidates and a saturated channel is never returned.
 // An empty excluded list keeps the selection byte-for-byte as before.
+//
+// tried mirrors the cache path's per-request attempted-channel set (the
+// use_channel trail, affinity hops excluded by the caller): while a tier still
+// holds an untried candidate, the highest such tier is spent before the ladder
+// descends; once every candidate is tried the legacy retry-index clamp decides
+// the layer with tried channels still drawable. An empty tried list keeps the
+// selection byte-for-byte as before.
 func GetChannel(
 	group string,
 	model string,
 	retry int,
 	filters []dto.ChannelFilter,
+	tried []int,
 	excluded ...int,
 ) (*Channel, error) {
 	// RTE-01 (02-17): refresh the dynamic effective-weight multipliers at the
@@ -191,15 +199,60 @@ func GetChannel(
 		// the retry progression stays anchored to the pre-exclusion ranking.
 		// Mirrors the cache path in model/channel_cache.go: the DB fallback
 		// must not skip intermediate priority tiers when retry=N.
-		if retry >= len(priorities) {
-			retry = len(priorities) - 1
+		legacyIdx := retry
+		if legacyIdx >= len(priorities) {
+			legacyIdx = len(priorities) - 1
+		}
+		// Exhaustion tier (same-tier siblings first), mirroring the cache
+		// path: with prior attempts recorded, the highest tier that still
+		// holds an untried candidate is spent before the ladder descends.
+		// Only an actually-found untried tier switches the ladder away from
+		// the legacy clamp — with every candidate tried the legacy layer
+		// keeps re-rolling tried channels instead of failing the selection.
+		startIdx, draw := legacyIdx, abilities
+		if len(tried) > 0 {
+			triedSet := make(map[int]struct{}, len(tried))
+			for _, channelID := range tried {
+				triedSet[channelID] = struct{}{}
+			}
+			atTier := func(candidates []Ability, candidatePriority int64) bool {
+				for _, ability := range candidates {
+					if _, triedBefore := triedSet[ability.ChannelId]; triedBefore {
+						continue
+					}
+					priority := int64(0)
+					if ability.Priority != nil {
+						priority = *ability.Priority
+					}
+					if priority == candidatePriority {
+						return true
+					}
+				}
+				return false
+			}
+			exhaustIdx, exhaustFound := 0, false
+			for tierIdx, candidatePriority := range priorities {
+				if atTier(draw, candidatePriority) {
+					exhaustIdx, exhaustFound = tierIdx, true
+					break
+				}
+			}
+			if exhaustFound {
+				fresh := make([]Ability, 0, len(abilities))
+				for _, ability := range abilities {
+					if _, triedBefore := triedSet[ability.ChannelId]; !triedBefore {
+						fresh = append(fresh, ability)
+					}
+				}
+				startIdx, draw = exhaustIdx, fresh
+			}
 		}
 		// Fallback: if every channel in the targeted tier was excluded, drop
 		// down to the next surviving tier. Mirrors the cache path.
 		var remainingAbilities []Ability
-		for tierIdx := retry; tierIdx < len(priorities); tierIdx++ {
+		for tierIdx := startIdx; tierIdx < len(priorities); tierIdx++ {
 			candidatePriority := priorities[tierIdx]
-			kept := lo.Filter(abilities, func(ability Ability, _ int) bool {
+			kept := lo.Filter(draw, func(ability Ability, _ int) bool {
 				return ability.Priority == nil && candidatePriority == 0 || ability.Priority != nil && *ability.Priority == candidatePriority
 			})
 			if len(kept) > 0 {

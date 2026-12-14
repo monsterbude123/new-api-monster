@@ -27,6 +27,10 @@ const (
 	ginKeyChannelAffinityLogInfo     = "channel_affinity_log_info"
 	ginKeyChannelAffinitySkipRetry   = "channel_affinity_skip_retry_on_failure"
 	ginKeyChannelAffinityRetryOffset = "channel_affinity_retry_offset"
+	// ginKeyChannelAffinityChannelID is the channel the affinity rule pinned
+	// for this request. The retry selector exempts it from the tried-channel
+	// set so the ladder may revisit it at its tier position (prefer mode).
+	ginKeyChannelAffinityChannelID = "channel_affinity_channel_id"
 
 	channelAffinityCacheNamespace           = "new-api:channel_affinity:v1"
 	channelAffinityUsageCacheStatsNamespace = "new-api:channel_affinity_usage_cache_stats:v1"
@@ -691,6 +695,7 @@ func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int
 	c.Set(ginKeyChannelAffinitySkipRetry, meta.SkipRetry)
 	// Affinity consumes an attempt, but does not visit a normal priority tier.
 	c.Set(ginKeyChannelAffinityRetryOffset, 1)
+	c.Set(ginKeyChannelAffinityChannelID, channelID)
 	info := map[string]any{
 		"reason":         meta.RuleName,
 		"rule_name":      meta.RuleName,

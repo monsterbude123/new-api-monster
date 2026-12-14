@@ -14,13 +14,17 @@ import (
 // Priority-tier regression tests for GetRandomSatisfiedChannel (cache path)
 // and GetChannel (DB fallback).
 //
-// Background (see .planning/debug/concurrency-priority-not-applied.md):
-// Before Fix A the priority list was rebuilt from the post-exclusion candidate
-// set, so excluding the highest tier caused retry=N to skip intermediate
-// priority tiers (retry=1 ended up on the bottom tier instead of the N-th
-// tier). Fix A keeps the priority list (and the retry clamp) anchored to the
-// full pre-exclusion candidate set so the retry index stays aligned with the
-// original priority ranking.
+// Two contracts live in the selector:
+//
+//   - Legacy retry-index ladder (Fix A, see
+//     .planning/debug/concurrency-priority-not-applied.md): with no prior
+//     attempts recorded (tried empty), retry=N clamps against the ORIGINAL
+//     priority tier count and must not skip intermediate tiers.
+//   - Tier exhaustion (same-tier siblings first): with the request's tried
+//     set (the use_channel trail) recorded, the highest tier that still holds
+//     an untried candidate is spent before the ladder descends — an untried
+//     sibling always beats the retry index; once every candidate is tried the
+//     legacy clamp re-rolls from the bottom tier.
 
 const priorityTestModel = "priority-tier-regression"
 
@@ -62,53 +66,82 @@ func withMemoryCache(t *testing.T, enabled bool) {
 }
 
 // TestGetRandomSatisfiedChannel_PriorityRetryStepsThroughAllTiers is the core
-// Fix A regression: with three priority tiers (100/50/0) and the highest-tier
-// channel excluded, retry=1 must step to priority=50 — not skip it for the
-// bottom tier as the pre-fix code did. The pre-fix code rebuilt the priority
-// list from the post-exclusion set, so retry=1 (with the top tier excluded)
-// ended up at sorted[1] = priority=0, skipping priority=50 entirely.
+// tier-stepping regression, driven by the tried set: singleton tiers step one
+// by one as attempts accumulate — the next attempt lands on priority=50, then
+// on priority=0. An untried sibling always beats the retry index: with the
+// middle tier still untried, retry=2 stays there instead of skipping ahead.
 func TestGetRandomSatisfiedChannel_PriorityRetryStepsThroughAllTiers(t *testing.T) {
 	truncateTables(t)
 	withMemoryCache(t, true)
 	seedPriorityChannels(t, [3]int{100001, 100002, 100003}, [3]int64{100, 50, 0}, [3]uint{10, 10, 10})
 
-	// retry=0 with no exclusion — must pick the priority=100 channel.
-	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil)
+	// retry=0 with no prior attempt — must pick the priority=100 channel.
+	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 100001, chosen.Id, "retry=0 must pick the highest-priority channel")
 
-	// retry=1 with the priority=100 channel excluded — this is the core
-	// regression. Pre-fix code (priority list rebuilt from post-exclusion
-	// candidates) would end up at sorted[1] = priority=0 because the only
-	// remaining tiers are {50, 0}. Fix A keeps the priority list anchored
-	// to the original {100, 50, 0} and lands on the original second tier
-	// (priority=50).
-	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 1, nil, 100001)
+	// The priority=100 channel was tried: the ladder must step to priority=50.
+	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 1, nil, []int{100001})
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 100002, chosen.Id,
-		"with the highest-priority channel excluded, retry=1 must step to the second tier (priority=50), not the bottom tier (priority=0)")
+		"with the highest-priority channel tried, the next attempt must step to the second tier (priority=50)")
 
-	// retry=2 with the priority=100 channel excluded — must reach the
-	// original third tier (priority=0). Pre-fix code would have landed on
-	// priority=0 already at retry=1, so this distinguishes the two.
-	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 2, nil, 100001)
+	// The middle tier is still untried: retry=2 must NOT skip it — the
+	// untried sibling beats the retry index (the pre-exhaustion retry-index
+	// ladder landed on priority=0 here).
+	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 2, nil, []int{100001})
+	require.NoError(t, err)
+	require.NotNil(t, chosen)
+	assert.Equal(t, 100002, chosen.Id,
+		"retry=2 with the middle tier untried must stay there — untried candidates beat the retry index")
+
+	// The top two tiers are tried: the ladder reaches the bottom tier.
+	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 2, nil, []int{100001, 100002})
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 100003, chosen.Id,
-		"retry=2 with the highest tier excluded must land on the original third tier (priority=0)")
+		"with the top two tiers tried the ladder must reach the bottom tier (priority=0)")
+}
 
-	// retry=2 with the top two tiers excluded — must clamp to the only
-	// surviving tier (priority=0) instead of erroring. The retry clamp
-	// against the ORIGINAL tier count (3) is what makes this work: the
-	// post-exclusion tier count is only 1, but the clamp uses 3 so retry=2
-	// does not index past the end of sortedUniquePriorities.
-	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 2, nil, 100001, 100002)
+// TestGetRandomSatisfiedChannel_TriedSiblingsExhaustBeforeDescending is the
+// same-tier-exhaustion regression: two channels share the top tier, and a
+// request that already tried one of them must get the sibling — not descend to
+// the bottom tier while the top tier still has an untried channel.
+func TestGetRandomSatisfiedChannel_TriedSiblingsExhaustBeforeDescending(t *testing.T) {
+	truncateTables(t)
+	withMemoryCache(t, true)
+	seedPriorityChannels(t, [3]int{107001, 107002, 107003}, [3]int64{100, 100, 0}, [3]uint{10, 10, 10})
+
+	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 1, nil, []int{107001})
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
-	assert.Equal(t, 100003, chosen.Id,
-		"retry=2 with the top two tiers excluded must clamp to the only remaining tier (priority=0)")
+	assert.Equal(t, 107002, chosen.Id,
+		"with one top-tier channel tried, the sibling top-tier channel must be picked before descending")
+
+	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 2, nil, []int{107001, 107002})
+	require.NoError(t, err)
+	require.NotNil(t, chosen)
+	assert.Equal(t, 107003, chosen.Id,
+		"with the whole top tier tried, the ladder must descend to the bottom tier")
+}
+
+// TestGetRandomSatisfiedChannel_AllTriedReRollsFromLegacyClamp guards the
+// post-exhaustion boundary: once every candidate is in the tried set no
+// untried tier exists, so the legacy retry-index clamp decides the layer —
+// retry=99 clamps to the bottom tier and the pick is a re-roll instead of a
+// selection failure, letting the relay spend its remaining retry budget.
+func TestGetRandomSatisfiedChannel_AllTriedReRollsFromLegacyClamp(t *testing.T) {
+	truncateTables(t)
+	withMemoryCache(t, true)
+	seedPriorityChannels(t, [3]int{109001, 109002, 109003}, [3]int64{100, 50, 0}, [3]uint{10, 10, 10})
+
+	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 99, nil, []int{109001, 109002, 109003})
+	require.NoError(t, err)
+	require.NotNil(t, chosen, "with every candidate tried the legacy clamp must still re-roll a channel")
+	assert.Equal(t, 109003, chosen.Id,
+		"retry=99 with every candidate tried must clamp to the bottom tier (priority=0)")
 }
 
 // TestGetRandomSatisfiedChannel_RetryClampUsesOriginalTierCount guards the
@@ -124,7 +157,7 @@ func TestGetRandomSatisfiedChannel_RetryClampUsesOriginalTierCount(t *testing.T)
 	// Exclude the two highest tiers so only priority=0 remains.
 	// retry=99 must clamp to the highest-surviving tier, which is the
 	// original third tier (priority=0) — proving the clamp used len=3 not len=1.
-	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 99, nil, 101001, 101002)
+	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 99, nil, nil, 101001, 101002)
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 101003, chosen.Id,
@@ -140,23 +173,23 @@ func TestGetRandomSatisfiedChannel_NormalPathUnchanged(t *testing.T) {
 	seedPriorityChannels(t, [3]int{102001, 102002, 102003}, [3]int64{100, 50, 0}, [3]uint{10, 10, 10})
 
 	// No exclusion: retry=0..2 must each land on its original tier.
-	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil)
+	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 102001, chosen.Id)
 
-	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 1, nil)
+	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 1, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 102002, chosen.Id)
 
-	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 2, nil)
+	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 2, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 102003, chosen.Id)
 
 	// retry=10 (well past len(uniquePriorities)=3) must clamp to the bottom tier.
-	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 10, nil)
+	chosen, err = GetRandomSatisfiedChannel("default", priorityTestModel, 10, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 102003, chosen.Id, "retry beyond the last tier must clamp to the bottom priority")
@@ -175,7 +208,7 @@ func TestGetRandomSatisfiedChannel_SamePriorityPicksByWeight(t *testing.T) {
 
 	counts := map[int]int{103001: 0, 103002: 0, 103003: 0}
 	for range 200 {
-		chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil)
+		chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil, nil)
 		require.NoError(t, err)
 		require.NotNil(t, chosen)
 		counts[chosen.Id]++
@@ -196,7 +229,7 @@ func TestGetRandomSatisfiedChannel_AllTiersExcludedReturnsNil(t *testing.T) {
 	withMemoryCache(t, true)
 	seedPriorityChannels(t, [3]int{105001, 105002, 105003}, [3]int64{100, 50, 0}, [3]uint{10, 10, 10})
 
-	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil, 105001, 105002, 105003)
+	chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil, nil, 105001, 105002, 105003)
 	require.NoError(t, err)
 	assert.Nil(t, chosen, "excluding every candidate must return nil")
 }
@@ -220,7 +253,7 @@ func TestGetRandomSatisfiedChannel_AllZeroWeightsKeepTheTierReachable(t *testing
 	counts := map[int]int{106001: 0, 106002: 0, 106003: 0}
 	const draws = 300
 	for range draws {
-		chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil)
+		chosen, err := GetRandomSatisfiedChannel("default", priorityTestModel, 0, nil, nil)
 		require.NoError(t, err)
 		require.NotNil(t, chosen, "an all-zero-weight tier must still select a channel")
 		counts[chosen.Id]++
@@ -234,42 +267,57 @@ func TestGetRandomSatisfiedChannel_AllZeroWeightsKeepTheTierReachable(t *testing
 	}
 }
 
-// TestGetChannel_DBPath_PriorityRetryStepsThroughAllTiers mirrors the cache
-// regression for the !MemoryCacheEnabled DB fallback path: same priority-tier
-// skipping must not happen there either. The two paths must stay in sync.
+// TestGetChannel_DBPath_PriorityRetryStepsThroughAllTiers mirrors the tier
+// stepping regression for the !MemoryCacheEnabled DB fallback path: the tried
+// set drives the ladder there too. The two paths must stay in sync.
 func TestGetChannel_DBPath_PriorityRetryStepsThroughAllTiers(t *testing.T) {
 	truncateTables(t)
 	withMemoryCache(t, false)
 	seedPriorityChannels(t, [3]int{104001, 104002, 104003}, [3]int64{100, 50, 0}, [3]uint{10, 10, 10})
 
-	// retry=0 with the highest tier excluded — must step to the next tier
-	// (priority=50), not skip to priority=0. The DB fallback path mirrors
-	// the cache path: it has the same exclusion-mirrors-cache contract, so
-	// the fix must apply on both branches.
-	chosen, err := GetChannel("default", priorityTestModel, 0, nil, 104001)
+	// The highest tier was tried — must step to the next tier (priority=50).
+	chosen, err := GetChannel("default", priorityTestModel, 0, nil, []int{104001})
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 104002, chosen.Id,
-		"DB fallback: with the highest tier excluded, retry=0 must land on the next tier (priority=50)")
+		"DB fallback: with the highest tier tried, the next attempt must land on priority=50")
 
-	// retry=1 with the highest tier excluded — must reach the original
-	// third tier (priority=0).
-	chosen, err = GetChannel("default", priorityTestModel, 1, nil, 104001)
+	// The middle tier is still untried — retry=1 must NOT skip it.
+	chosen, err = GetChannel("default", priorityTestModel, 1, nil, []int{104001})
+	require.NoError(t, err)
+	require.NotNil(t, chosen)
+	assert.Equal(t, 104002, chosen.Id,
+		"DB fallback: retry=1 with the middle tier untried must stay there — untried candidates beat the retry index")
+
+	// The top two tiers are tried — the ladder reaches the bottom tier.
+	chosen, err = GetChannel("default", priorityTestModel, 2, nil, []int{104001, 104002})
 	require.NoError(t, err)
 	require.NotNil(t, chosen)
 	assert.Equal(t, 104003, chosen.Id,
-		"DB fallback: retry=1 with the highest tier excluded must land on the original third tier (priority=0)")
+		"DB fallback: with the top two tiers tried the ladder must reach priority=0")
 
-	// retry=2 with the top two tiers excluded — must clamp to the only
-	// surviving tier (priority=0) instead of erroring.
-	chosen, err = GetChannel("default", priorityTestModel, 2, nil, 104001, 104002)
-	require.NoError(t, err)
-	require.NotNil(t, chosen)
-	assert.Equal(t, 104003, chosen.Id,
-		"DB fallback: retry=2 with the top two tiers excluded must clamp to the only remaining tier (priority=0)")
-
-	// All tiers excluded must return nil.
-	chosen, err = GetChannel("default", priorityTestModel, 0, nil, 104001, 104002, 104003)
+	// All tiers hard-excluded must return nil.
+	chosen, err = GetChannel("default", priorityTestModel, 0, nil, nil, 104001, 104002, 104003)
 	require.NoError(t, err)
 	assert.Nil(t, chosen, "DB fallback: excluding every candidate must return nil")
+}
+
+// TestGetChannel_DBPath_TriedSiblingsExhaustBeforeDescending mirrors the
+// same-tier-exhaustion regression on the DB fallback path.
+func TestGetChannel_DBPath_TriedSiblingsExhaustBeforeDescending(t *testing.T) {
+	truncateTables(t)
+	withMemoryCache(t, false)
+	seedPriorityChannels(t, [3]int{108001, 108002, 108003}, [3]int64{100, 100, 0}, [3]uint{10, 10, 10})
+
+	chosen, err := GetChannel("default", priorityTestModel, 1, nil, []int{108001})
+	require.NoError(t, err)
+	require.NotNil(t, chosen)
+	assert.Equal(t, 108002, chosen.Id,
+		"DB fallback: with one top-tier channel tried, the sibling must be picked before descending")
+
+	chosen, err = GetChannel("default", priorityTestModel, 2, nil, []int{108001, 108002})
+	require.NoError(t, err)
+	require.NotNil(t, chosen)
+	assert.Equal(t, 108003, chosen.Id,
+		"DB fallback: with the whole top tier tried, the ladder must descend to the bottom tier")
 }

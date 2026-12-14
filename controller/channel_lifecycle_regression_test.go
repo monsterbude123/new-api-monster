@@ -179,7 +179,7 @@ func TestDisabledChannelDropsOutOfChannelSelection(t *testing.T) {
 	require.NoError(t, channel.Insert())
 	model.InitChannelCache()
 
-	selected, err := model.GetRandomSatisfiedChannel(group, model1, 0, nil)
+	selected, err := model.GetRandomSatisfiedChannel(group, model1, 0, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, selected, "the freshly inserted channel must be selectable")
 	assert.Equal(t, channel.Id, selected.Id)
@@ -188,7 +188,7 @@ func TestDisabledChannelDropsOutOfChannelSelection(t *testing.T) {
 		Update("status", common.ChannelStatusManuallyDisabled).Error)
 	model.InitChannelCache()
 
-	selected, err = model.GetRandomSatisfiedChannel(group, model1, 0, nil)
+	selected, err = model.GetRandomSatisfiedChannel(group, model1, 0, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, selected,
 		"a manually disabled channel must leave the routing candidate set after the cache rebuild")
@@ -230,18 +230,18 @@ func TestDeletingAbilityRowsStopsRoutingOnBothPaths(t *testing.T) {
 		"the pruned model's ability row must really be gone")
 
 	model.InitChannelCache()
-	cached, err := model.GetRandomSatisfiedChannel(group, prunedName, 0, nil)
+	cached, err := model.GetRandomSatisfiedChannel(group, prunedName, 0, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, cached,
 		"the memory-cache path must not keep serving a model whose ability row was pruned")
 
-	kept, err := model.GetRandomSatisfiedChannel(group, keptName, 0, nil)
+	kept, err := model.GetRandomSatisfiedChannel(group, keptName, 0, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, kept, "pruning one model's ability must not retire the channel's other models")
 	assert.Equal(t, channel.Id, kept.Id)
 
 	common.MemoryCacheEnabled = false
-	direct, err := model.GetRandomSatisfiedChannel(group, prunedName, 0, nil)
+	direct, err := model.GetRandomSatisfiedChannel(group, prunedName, 0, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, direct,
 		"the database path reads abilities, so the pruned model must be unselectable there")
@@ -285,7 +285,7 @@ func TestInitChannelCacheToleratesChannelGroupWithNoAbilityRows(t *testing.T) {
 	require.NotPanics(t, func() { model.InitChannelCache() },
 		"the cache rebuild must survive a channel whose abilities were pruned away")
 
-	orphaned, err := model.GetRandomSatisfiedChannel(group, model1, 0, nil)
+	orphaned, err := model.GetRandomSatisfiedChannel(group, model1, 0, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, orphaned,
 		"an ability-less channel must be unroutable rather than served from the channel row alone")
@@ -295,7 +295,7 @@ func TestInitChannelCacheToleratesChannelGroupWithNoAbilityRows(t *testing.T) {
 		Group: group, Model: model1, ChannelId: channel.Id, Enabled: true,
 	}).Error)
 	model.InitChannelCache()
-	restored, err := model.GetRandomSatisfiedChannel(group, model1, 0, nil)
+	restored, err := model.GetRandomSatisfiedChannel(group, model1, 0, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, restored,
 		"the abilities table is the routing index, so restoring the row must restore routing")
@@ -330,11 +330,11 @@ func TestInitChannelCacheRetiresOnlyThePrunedModel(t *testing.T) {
 		Delete(&model.Ability{}).Error)
 
 	model.InitChannelCache()
-	cut, err := model.GetRandomSatisfiedChannel(group, cutModel, 0, nil)
+	cut, err := model.GetRandomSatisfiedChannel(group, cutModel, 0, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, cut, "the pruned model must be unroutable")
 
-	kept, err := model.GetRandomSatisfiedChannel(group, keptModel, 0, nil)
+	kept, err := model.GetRandomSatisfiedChannel(group, keptModel, 0, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, kept, "the channel must remain routable for its other models")
 	assert.Equal(t, channel.Id, kept.Id)
@@ -570,7 +570,7 @@ func TestEnsureChannelAbilitiesRepairsOnlyMissingRows(t *testing.T) {
 	assert.Zero(t, second, "the repair must be idempotent — a healthy database is left untouched")
 
 	model.InitChannelCache()
-	restored, err := model.GetRandomSatisfiedChannel("lc-repair-group", orphanModel, 0, nil)
+	restored, err := model.GetRandomSatisfiedChannel("lc-repair-group", orphanModel, 0, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, restored,
 		"after the repair the channel must route again without any manual 'fix abilities' click")
@@ -599,7 +599,7 @@ func TestInitChannelCacheSkipsDisabledOrphanChannels(t *testing.T) {
 	require.NotPanics(t, func() { model.InitChannelCache() },
 		"a disabled channel without ability rows is normal state and must not trip the orphan report")
 
-	selected, err := model.GetRandomSatisfiedChannel("lc-disabled-orphan-group", "lc-disabled-orphan-model", 0, nil)
+	selected, err := model.GetRandomSatisfiedChannel("lc-disabled-orphan-group", "lc-disabled-orphan-model", 0, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, selected, "a disabled channel must not be selectable")
 }

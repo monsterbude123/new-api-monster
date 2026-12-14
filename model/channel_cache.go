@@ -154,16 +154,25 @@ func SyncChannelCache(frequency int) {
 // returned. An empty excluded list keeps the selection byte-for-byte as before,
 // and no shared cache state is written (channelSyncLock discipline: read-only
 // filtering inside the lock).
+//
+// tried carries the channel ids this request already attempted (the use_channel
+// trail, affinity hops excluded by the caller). When a tier still holds an
+// untried candidate, the selection spends the highest such tier first —
+// same-tier siblings are exhausted before the ladder descends. When every
+// candidate is tried (or tried is empty) the legacy retry-index clamp decides
+// the layer and tried channels stay drawable, so re-rolls, the all-saturated
+// classification and every pre-existing contract keep working unchanged.
 func GetRandomSatisfiedChannel(
 	group string,
 	model string,
 	retry int,
 	filters []dto.ChannelFilter,
+	tried []int,
 	excluded ...int,
 ) (*Channel, error) {
 	// if memory cache is disabled, get channel directly from database
 	if !common.MemoryCacheEnabled {
-		return GetChannel(group, model, retry, filters, excluded...)
+		return GetChannel(group, model, retry, filters, tried, excluded...)
 	}
 
 	// RTE-01 (02-17): refresh the dynamic effective-weight multipliers before
@@ -241,11 +250,49 @@ func GetRandomSatisfiedChannel(
 	// Without this the post-exclusion priority list shrinks as saturation
 	// accumulates and retry=N silently picks the bottom priority instead of
 	// the N-th tier (see .planning/debug/concurrency-priority-not-applied.md).
-	if retry >= len(sortedUniquePriorities) {
-		retry = len(sortedUniquePriorities) - 1
+	legacyIdx := retry
+	if legacyIdx >= len(sortedUniquePriorities) {
+		legacyIdx = len(sortedUniquePriorities) - 1
 	}
 
-	// The retry index points at a priority tier; if every channel in that
+	// Exhaustion tier (same-tier siblings first): the highest tier that still
+	// holds an untried candidate. Only an actually-found untried tier switches
+	// the ladder away from the legacy clamp — the walk below then draws from
+	// the untried candidates only, so a tried sibling in the same tier is
+	// never re-picked while an untried one exists. With every candidate
+	// already tried (or the caller recording no prior attempt) the legacy
+	// layer keeps re-rolling tried channels instead of failing the selection.
+	startIdx, draw := legacyIdx, channels
+	if len(tried) > 0 {
+		triedSet := make(map[int]struct{}, len(tried))
+		for _, channelID := range tried {
+			triedSet[channelID] = struct{}{}
+		}
+		exhaustIdx, exhaustFound := 0, false
+	exhaustScan:
+		for tierIdx, candidatePriority := range sortedUniquePriorities {
+			for _, channelId := range channels {
+				if _, triedBefore := triedSet[channelId]; triedBefore {
+					continue
+				}
+				if channel, ok := channelsIDM[channelId]; ok && int(channel.GetPriority()) == candidatePriority {
+					exhaustIdx, exhaustFound = tierIdx, true
+					break exhaustScan
+				}
+			}
+		}
+		if exhaustFound {
+			fresh := make([]int, 0, len(channels))
+			for _, channelId := range channels {
+				if _, triedBefore := triedSet[channelId]; !triedBefore {
+					fresh = append(fresh, channelId)
+				}
+			}
+			startIdx, draw = exhaustIdx, fresh
+		}
+	}
+
+	// The tier index points at a priority tier; if every channel in that
 	// tier was excluded (saturated), fall back to the next surviving tier
 	// further down the sorted list. The production relay loop only ever
 	// reaches this branch when retry>=1 — retry=0 starts with an empty
@@ -260,11 +307,11 @@ func GetRandomSatisfiedChannel(
 	// as rand.Intn(total)), so the status-quo selection is preserved exactly.
 	var sumWeight = 0.0
 	var targetChannels []*Channel
-	for tierIdx := retry; tierIdx < len(sortedUniquePriorities); tierIdx++ {
+	for tierIdx := startIdx; tierIdx < len(sortedUniquePriorities); tierIdx++ {
 		candidatePriority := int64(sortedUniquePriorities[tierIdx])
 		sumWeight = 0.0
 		targetChannels = targetChannels[:0]
-		for _, channelId := range channels {
+		for _, channelId := range draw {
 			if channel, ok := channelsIDM[channelId]; ok {
 				if channel.GetPriority() == candidatePriority {
 					sumWeight += channelEffectiveRoutingWeight(float64(channel.GetWeight()), channel.Id, model)
