@@ -248,8 +248,8 @@ var (
 	GlobalStaticRateLimitDuration int64
 
 	CriticalRateLimitEnable   bool
-	CriticalRateLimitNum            = 20
-	CriticalRateLimitDuration int64 = 20 * 60
+	CriticalRateLimitNum            = 200
+	CriticalRateLimitDuration int64 = 10 * 60
 
 	UploadRateLimitNum            = 10
 	UploadRateLimitDuration int64 = 60

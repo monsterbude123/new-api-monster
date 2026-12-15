@@ -93,6 +93,8 @@ import {
   formatTimingDuration,
   formatTimingSegment,
   formatTimingTimeout,
+  getCacheHitRate,
+  formatCacheHitRate,
 } from '../../lib/format'
 import { buildQuotaAuditOperation } from '../../lib/quota-audit-operation'
 import {
@@ -443,9 +445,14 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   })
 
   if (cacheRead > 0) {
+    // The share of this request's input tokens the prompt cache served.
+    const cacheHitRate = getCacheHitRate(promptTokens, cacheRead, cacheWrite)
     rows.push({
       label: t('Cache Read'),
-      value: cacheRead.toLocaleString(),
+      value:
+        cacheHitRate === null
+          ? cacheRead.toLocaleString()
+          : `${cacheRead.toLocaleString()} (${formatCacheHitRate(cacheHitRate)})`,
     })
   }
 

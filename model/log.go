@@ -15,6 +15,34 @@ import (
 	"gorm.io/gorm"
 )
 
+// logJsonIntExpr returns the SQL expression that reads a numeric field of the
+// logs.other JSON blob. Every dialect needs its own JSON accessor, and a
+// missing, empty or malformed value must count as 0 instead of failing the
+// whole aggregate query.
+//
+// The logs.other column is written by this application only (a marshaled JSON
+// object), so the accessors see the app's own shape; the guards still keep a
+// hand-edited row from breaking the statistics endpoint.
+func logJsonIntExpr(key string) string {
+	// The JSON path addresses the key directly: '$.cache_tokens'.
+	path := "'$." + key + "'"
+	switch common.LogDatabaseType() {
+	case common.DatabaseTypeMySQL:
+		return "CAST(CASE WHEN JSON_VALID(`other`) THEN COALESCE(JSON_UNQUOTE(JSON_EXTRACT(`other`, " + path + ")), '0') ELSE '0' END AS SIGNED)"
+	case common.DatabaseTypePostgreSQL:
+		// PostgreSQL has no JSON_VALID guard and no safe cast: a malformed
+		// blob raises on ::jsonb and a non-numeric value raises on ::bigint.
+		// The regexes filter both cases before the casts run, so a
+		// hand-edited row counts as 0 like it does on the other dialects.
+		extracted := "((\"other\"::jsonb) ->> '" + key + "')"
+		return "COALESCE(CASE WHEN (\"other\" ~ '^\\s*\\{') THEN CASE WHEN " + extracted + " ~ '^\\s*-?[0-9]+$' THEN " + extracted + "::bigint END END, 0)"
+	case common.DatabaseTypeClickHouse:
+		return "JSONExtractInt(`other`, '" + key + "')"
+	default:
+		return "CAST(CASE WHEN json_valid(\"other\") THEN COALESCE(json_extract(\"other\", " + path + "), 0) ELSE 0 END AS INTEGER)"
+	}
+}
+
 func applyExplicitLogTextFilter(tx *gorm.DB, column string, value string) (*gorm.DB, error) {
 	if value == "" {
 		return tx, nil
@@ -687,25 +715,56 @@ func streamLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
 
 type Stat struct {
 	Quota int `json:"quota"`
-	Rpm   int `json:"rpm"`
-	Tpm   int `json:"tpm"`
+	// Rpm and Tpm are the average per-minute rate over the range. They stay
+	// fractional: a sparse range has a rate below one request per minute and
+	// an integer would hide it behind a 0.
+	Rpm float64 `json:"rpm"`
+	Tpm float64 `json:"tpm"`
+	// CacheHitRate is the weighted cache hit rate over the range: cache read
+	// tokens divided by all input tokens (prompt + cache read + cache
+	// creation). nil means the range carries no input token at all, so no
+	// rate is defined.
+	CacheHitRate *float64 `json:"cache_hit_rate"`
 }
 
+// SumUsedQuota aggregates the consume logs of one filtered range.
+//
+// RPM and TPM are the average per-minute rate over that range: the window's
+// request count and token total divided by the window's minutes. A query
+// without a range keeps the live rate over the last 60 seconds. (The rate
+// used to be pinned to the last 60 seconds of wall-clock time on top of the
+// caller's range, so every range that ended earlier than the last minute
+// reported 0 — a historical window always looked idle.)
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
-
-	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
-
-	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
-		return stat, err
+	// Every aggregate of this call sees the same filters.
+	applyFilters := func(query *gorm.DB) (*gorm.DB, error) {
+		var filterErr error
+		if query, filterErr = applyExplicitLogTextFilter(query, "username", username); filterErr != nil {
+			return nil, filterErr
+		}
+		if query, filterErr = applyExplicitLogTextFilter(query, "model_name", modelName); filterErr != nil {
+			return nil, filterErr
+		}
+		if tokenName != "" {
+			query = query.Where("token_name = ?", tokenName)
+		}
+		if channel != 0 {
+			query = query.Where("channel_id = ?", channel)
+		}
+		if group != "" {
+			query = query.Where(logGroupCol+" = ?", group)
+		}
+		return query.Where("type = ?", LogTypeConsume), nil
 	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "username", username); err != nil {
+
+	tx := LOG_DB.Table("logs").Select(
+		"COALESCE(sum(quota), 0) quota, count(*) request_count, " +
+			"COALESCE(sum(prompt_tokens), 0) prompt_tokens, " +
+			"COALESCE(sum(completion_tokens), 0) completion_tokens, " +
+			"COALESCE(sum(" + logJsonIntExpr("cache_tokens") + "), 0) cache_read_tokens, " +
+			"COALESCE(sum(" + logJsonIntExpr("cache_creation_tokens") + "), 0) cache_creation_tokens")
+	if tx, err = applyFilters(tx); err != nil {
 		return stat, err
-	}
-	if tokenName != "" {
-		tx = tx.Where("token_name = ?", tokenName)
-		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
 	}
 	if startTimestamp != 0 {
 		tx = tx.Where("created_at >= ?", startTimestamp)
@@ -713,42 +772,59 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if endTimestamp != 0 {
 		tx = tx.Where("created_at <= ?", endTimestamp)
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if channel != 0 {
-		tx = tx.Where("channel_id = ?", channel)
-		rpmTpmQuery = rpmTpmQuery.Where("channel_id = ?", channel)
-	}
-	if group != "" {
-		tx = tx.Where(logGroupCol+" = ?", group)
-		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
-	}
-
-	tx = tx.Where("type = ?", LogTypeConsume)
-	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
-
-	// 只统计最近60秒的rpm和tpm
-	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
 
 	// 执行查询
-	if err := tx.Scan(&stat).Error; err != nil {
+	var agg struct {
+		Quota               int64
+		RequestCount        int64
+		PromptTokens        int64
+		CompletionTokens    int64
+		CacheReadTokens     int64
+		CacheCreationTokens int64
+	}
+	if err := tx.Scan(&agg).Error; err != nil {
 		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
 		return stat, common.NewMessage("Failed to query statistics")
 	}
-	var rateStat struct {
-		Rpm int
-		Tpm int
+	stat.Quota = int(agg.Quota)
+
+	// The rate window: the caller's range, or the last minute when the
+	// caller gave no range at all (the live rate).
+	minutes := 0.0
+	requestCount, tokenCount := agg.RequestCount, agg.PromptTokens+agg.CompletionTokens
+	if startTimestamp > 0 && endTimestamp > startTimestamp {
+		minutes = float64(endTimestamp-startTimestamp) / 60
+	} else {
+		rateTx := LOG_DB.Table("logs").Select(
+			"count(*) request_count, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) token_count")
+		if rateTx, err = applyFilters(rateTx); err != nil {
+			return stat, err
+		}
+		rateTx = rateTx.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
+		var rateAgg struct {
+			RequestCount int64
+			TokenCount   int64
+		}
+		if err := rateTx.Scan(&rateAgg).Error; err != nil {
+			common.SysError(common.LogText("failed to query rpm/tpm stat: %s", err.Error()))
+			return stat, common.NewMessage("Failed to query statistics")
+		}
+		requestCount, tokenCount = rateAgg.RequestCount, rateAgg.TokenCount
+		minutes = 1
 	}
-	if err := rpmTpmQuery.Scan(&rateStat).Error; err != nil {
-		common.SysError(common.LogText("failed to query rpm/tpm stat: %s", err.Error()))
-		return stat, common.NewMessage("Failed to query statistics")
+	if minutes < 1 {
+		minutes = 1
 	}
-	stat.Rpm = rateStat.Rpm
-	stat.Tpm = rateStat.Tpm
+	stat.Rpm = float64(requestCount) / minutes
+	stat.Tpm = float64(tokenCount) / minutes
+
+	// Cache hit rate: the share of the range's input tokens served from the
+	// prompt cache.
+	inputTokens := agg.PromptTokens + agg.CacheReadTokens + agg.CacheCreationTokens
+	if inputTokens > 0 {
+		hitRate := float64(agg.CacheReadTokens) / float64(inputTokens) * 100
+		stat.CacheHitRate = &hitRate
+	}
 
 	return stat, nil
 }

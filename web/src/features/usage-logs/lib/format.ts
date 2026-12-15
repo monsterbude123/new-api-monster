@@ -384,6 +384,29 @@ export function hasAnyCacheTokens(
   )
 }
 
+/**
+ * Cache hit rate of one request: the share of its input tokens (prompt +
+ * cache read + cache write) that the prompt cache served. null when the
+ * request carries no input token, so no rate is defined.
+ */
+export function getCacheHitRate(
+  promptTokens: number,
+  cacheReadTokens: number,
+  cacheWriteTokens: number
+): number | null {
+  const inputTokens = promptTokens + cacheReadTokens + cacheWriteTokens
+  if (inputTokens <= 0) return null
+  return (cacheReadTokens / inputTokens) * 100
+}
+
+/**
+ * The cache hit rate of one request, formatted for display.
+ */
+export function formatCacheHitRate(rate: number | null): string {
+  if (rate == null || !Number.isFinite(rate)) return '--'
+  return `${rate.toFixed(1)}%`
+}
+
 export function getTieredBillingSummary(
   other: LogOtherData | null,
   modelName?: string

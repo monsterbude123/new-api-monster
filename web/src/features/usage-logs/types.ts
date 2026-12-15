@@ -422,6 +422,11 @@ export interface LogStatistics {
   quota: number
   rpm: number
   tpm: number
+  /**
+   * Weighted cache hit rate of the range, in percent (0-100). null when the
+   * range carries no input token, so no rate is defined.
+   */
+  cache_hit_rate: number | null
 }
 
 // ============================================================================

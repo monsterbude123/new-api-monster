@@ -20,6 +20,7 @@
     "Average in-flight": "Moyenne en cours",
     "Average in-flight requests across the selected window.": "Nombre moyen de requêtes en cours sur la fenêtre sélectionnée.",
     "Average utilisation": "Utilisation moyenne",
+    "Avg Cache Hit Rate": "Taux de succès moyen du cache",
     "Backend degraded": "Backend dégradé",
     "Backend healthy": "Backend sain",
     "Bounded wait queue": "File d'attente bornée",

@@ -20,6 +20,7 @@
     "Average in-flight": "Average in-flight",
     "Average in-flight requests across the selected window.": "Average in-flight requests across the selected window.",
     "Average utilisation": "Average utilisation",
+    "Avg Cache Hit Rate": "Avg Cache Hit Rate",
     "Backend degraded": "Backend degraded",
     "Backend healthy": "Backend healthy",
     "Bounded wait queue": "Bounded wait queue",

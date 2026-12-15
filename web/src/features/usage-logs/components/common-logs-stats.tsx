@@ -48,6 +48,21 @@ function StatBadge(props: {
   )
 }
 
+// The rate is the average per minute over the selected range, so a sparse
+// window reports a fraction below one — an integer would hide it behind a 0.
+function formatRate(value: number | undefined): string {
+  if (!value || !Number.isFinite(value)) return '0'
+  if (Math.abs(value) >= 10) return Math.round(value).toLocaleString()
+  return value.toFixed(1)
+}
+
+// The cache hit rate is the share of the range's input tokens served from the
+// prompt cache. null means the range carries no input token at all.
+function formatCacheHitRate(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '--'
+  return `${value.toFixed(1)}%`
+}
+
 export function CommonLogsStats() {
   const { t } = useTranslation()
   const { isAdminView: isAdmin } = useLogsViewScope()
@@ -82,6 +97,7 @@ export function CommonLogsStats() {
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
         <Skeleton className='h-7 w-[120px] rounded-md' />
+        <Skeleton className='h-7 w-[150px] rounded-md' />
       </div>
     )
   }
@@ -95,13 +111,18 @@ export function CommonLogsStats() {
       />
       <StatBadge
         label={t('RPM')}
-        value={stats?.rpm || 0}
+        value={formatRate(stats?.rpm)}
         accent='bg-rose-500/65'
       />
       <StatBadge
         label={t('TPM')}
-        value={stats?.tpm || 0}
+        value={formatRate(stats?.tpm)}
         accent='bg-slate-400/70'
+      />
+      <StatBadge
+        label={t('Avg Cache Hit Rate')}
+        value={formatCacheHitRate(stats?.cache_hit_rate)}
+        accent='bg-emerald-500/70'
       />
     </div>
   )

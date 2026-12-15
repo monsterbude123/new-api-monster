@@ -20,6 +20,7 @@
     "Average in-flight": "Среднее запросов",
     "Average in-flight requests across the selected window.": "Среднее число выполняющихся запросов за окно.",
     "Average utilisation": "Средняя загрузка",
+    "Avg Cache Hit Rate": "Средняя частота попаданий в кэш",
     "Backend degraded": "Бэкенд деградирован",
     "Backend healthy": "Бэкенд в норме",
     "Bounded wait queue": "Ограниченная очередь ожидания",

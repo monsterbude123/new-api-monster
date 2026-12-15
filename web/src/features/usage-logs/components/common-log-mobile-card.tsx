@@ -32,7 +32,13 @@ import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
+import {
+  formatCacheHitRate,
+  formatModelName,
+  getCacheHitRate,
+  logTokenName,
+  parseLogOther,
+} from '../lib/format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -141,6 +147,12 @@ export function CommonLogMobileCard<TData>(props: {
       log.completion_tokens > 0 ||
       cacheRead > 0 ||
       cacheWrite > 0)
+  // The share of this request's input tokens the prompt cache served.
+  const cacheHitRate = getCacheHitRate(
+    log.prompt_tokens || 0,
+    cacheRead,
+    cacheWrite
+  )
 
   return (
     <div className='min-w-0 space-y-2.5 text-sm leading-5'>
@@ -309,6 +321,11 @@ export function CommonLogMobileCard<TData>(props: {
           {cacheRead > 0 && (
             <span>
               {t('Cache')} ↓ {cacheRead.toLocaleString()}
+              {cacheHitRate !== null && (
+                <span className='text-muted-foreground ml-1'>
+                  {formatCacheHitRate(cacheHitRate)}
+                </span>
+              )}
             </span>
           )}
           {cacheWrite > 0 && (

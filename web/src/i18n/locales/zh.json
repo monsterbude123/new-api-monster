@@ -20,6 +20,7 @@
     "Average in-flight": "平均在途数",
     "Average in-flight requests across the selected window.": "所选窗口内的平均在途请求数。",
     "Average utilisation": "平均利用率",
+    "Avg Cache Hit Rate": "平均缓存命中率",
     "Backend degraded": "后端降级",
     "Backend healthy": "后端正常",
     "Bounded wait queue": "有界等待队列",

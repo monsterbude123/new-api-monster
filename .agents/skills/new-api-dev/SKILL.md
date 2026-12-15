@@ -59,6 +59,7 @@ description: "new-api-monster 仓库（Go 后端 + React 前端）的通用开�
 | **i18n 新文案** | grep 测试：7 语言文件齐备检查（**失败 = key 缺失**） | 手动补全 7 语言 | `bun run i18n:sync` 不自动补 | [frontend-rules §4](references/frontend-rules.md) |
 | **Bug fix / 排查** | **先写一个失败的回归测试**（symptom → test） | 最小修复 + 测试变绿 | 走 `diagnosing-bugs` 6 阶段门禁 | [runbook §2](references/runbook.md) |
 | **数据库 schema migration** | 跨三库 migration 测试 + AutoMigrate 验证 | model 字段 + 迁移脚本 | SQLite 用 ALTER TABLE ADD COLUMN | [data-and-billing §1](references/data-and-billing.md) |
+| **同步/合并 upstream main** | 受影响包测试 + 三库升级矩阵守门（合并无 RED，既有测试即回归防线） | 按六阶段：同步→预演→schema 识别→冲突模式分类批量解→检查→三库验证 | locale 用 git merge-file 重建；schema 变更先出迁移脚本；>20 行删除后符号归零核对 | [upstream-merge.md](references/upstream-merge.md) |
 
 ---
 
@@ -87,6 +88,7 @@ description: "new-api-monster 仓库（Go 后端 + React 前端）的通用开�
 [ ] 计费   极端输入走 *Checked + attachQuotaSaturation 审计
 [ ] 影响面 codegraph affected 列出的受影响调用方与测试都复核过
 [ ] 验收点 ≥3 → 出 Completion Audit 表逐项给证据（命令/文件/探针/日志），不接受「看起来没问题」
+[ ] 结论核对 ≥5 条（声明×证据都在手，如 schema 逐模型 diff、locale 逐 key 终态）→ 喂 jev 批量出裁决，人工/子代理只做语义取舍——别把它框架成「调查」而漏触发（全局 AGENTS.md jev 条的触发口诀）
 ```
 
 ---
@@ -102,6 +104,7 @@ description: "new-api-monster 仓库（Go 后端 + React 前端）的通用开�
 | [references/backend-rules.md](references/backend-rules.md) | 后端 Go/GORM 写法 + TDD 测试骨架 |
 | [references/frontend-rules.md](references/frontend-rules.md) | 前端写法 + i18n 7 语言覆盖测试 |
 | [references/data-and-billing.md](references/data-and-billing.md) | 数据库三库兼容 + 计费安全红线 + 计费测试清单 |
+| [references/upstream-merge.md](references/upstream-merge.md) | upstream main 同步合并全流程 + 冲突六模式（[merge-conflict-patterns](references/merge-conflict-patterns.md) / [merge-locale-rebuild](references/merge-locale-rebuild.md) / [merge-db-verify](references/merge-db-verify.md) / [repo-env-quirks](references/repo-env-quirks.md)） |
 | [references/runbook.md](references/runbook.md) | 本地开发最短路径、embed 重建、TDD 驱动的 Bug 排查 |
 | [templates/sub-skill-template.md](templates/sub-skill-template.md) | 派生子变体模板 |
 | `AGENTS.md` / `web/AGENTS.md` / `.agents/rules/billing.md` | 项目铁律（always-on） |

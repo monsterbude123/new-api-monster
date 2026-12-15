@@ -20,6 +20,7 @@
     "Average in-flight": "Trung bình xử lý",
     "Average in-flight requests across the selected window.": "Số yêu cầu đang xử lý trung bình trong cửa sổ đã chọn.",
     "Average utilisation": "Mức sử dụng trung bình",
+    "Avg Cache Hit Rate": "Tỷ lệ trúng bộ nhớ đệm trung bình",
     "Backend degraded": "Backend suy giảm",
     "Backend healthy": "Backend bình thường",
     "Bounded wait queue": "Hàng đợi chờ có giới hạn",

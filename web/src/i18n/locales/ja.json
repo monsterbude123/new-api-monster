@@ -20,6 +20,7 @@
     "Average in-flight": "処理中平均",
     "Average in-flight requests across the selected window.": "選択した期間の平均処理中リクエスト数。",
     "Average utilisation": "平均使用率",
+    "Avg Cache Hit Rate": "平均キャッシュヒット率",
     "Backend degraded": "バックエンド劣化",
     "Backend healthy": "バックエンド正常",
     "Bounded wait queue": "制限付き待機キュー",

@@ -56,8 +56,10 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
+  formatCacheHitRate,
   formatModelName,
   decodeBillingExprB64,
+  getCacheHitRate,
   getTieredBillingSummary,
   hasAnyCacheTokens,
   parseLogOther,
@@ -740,10 +742,6 @@ export function useCommonLogsColumns(
 
           const promptTokens = log.prompt_tokens || 0
           const completionTokens = log.completion_tokens || 0
-          if (promptTokens === 0 && completionTokens === 0) {
-            return <span className='text-muted-foreground text-xs'>-</span>
-          }
-
           const cacheReadTokens = other?.cache_tokens || 0
           const cacheWrite5m = other?.cache_creation_tokens_5m || 0
           const cacheWrite1h = other?.cache_creation_tokens_1h || 0
@@ -751,6 +749,21 @@ export function useCommonLogsColumns(
           const cacheWriteTokens = hasSplitCache
             ? cacheWrite5m + cacheWrite1h
             : other?.cache_creation_tokens || 0
+          if (
+            promptTokens === 0 &&
+            completionTokens === 0 &&
+            cacheReadTokens === 0 &&
+            cacheWriteTokens === 0
+          ) {
+            return <span className='text-muted-foreground text-xs'>-</span>
+          }
+
+          // The share of this request's input tokens the prompt cache served.
+          const cacheHitRate = getCacheHitRate(
+            promptTokens,
+            cacheReadTokens,
+            cacheWriteTokens
+          )
 
           return (
             <div className='flex flex-col gap-0.5'>
@@ -763,6 +776,11 @@ export function useCommonLogsColumns(
                   {cacheReadTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
+                      {cacheHitRate !== null && (
+                        <span className='text-foreground/70 ml-1 font-mono'>
+                          {formatCacheHitRate(cacheHitRate)}
+                        </span>
+                      )}
                     </span>
                   )}
                   {cacheWriteTokens > 0 && (
