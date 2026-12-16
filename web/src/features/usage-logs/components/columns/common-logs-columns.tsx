@@ -781,25 +781,26 @@ export function useCommonLogsColumns(
                   {cacheReadTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
-                      {cacheHitRate !== null && (
-                        <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[10px]'>
-                          {formatPercent(cacheHitRate, locale)}
-                        </span>
-                      )}
                     </span>
                   )}
                   {cacheWriteTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       ↑ {cacheWriteTokens.toLocaleString()}
-                      {cacheReadTokens === 0 && cacheHitRate !== null && (
-                        <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[10px]'>
-                          {formatPercent(cacheHitRate, locale)}
-                        </span>
-                      )}
                     </span>
                   )}
                 </div>
               )}
+              {(cacheReadTokens > 0 || cacheWriteTokens > 0) &&
+                cacheHitRate !== null && (
+                  <div className='flex items-baseline gap-1.5 text-[11px]'>
+                    <span className='text-muted-foreground shrink-0'>
+                      {t('Hit Rate')}
+                    </span>
+                    <span className='text-muted-foreground/80 font-mono tabular-nums'>
+                      {formatPercent(cacheHitRate, locale)}
+                    </span>
+                  </div>
+                )}
             </div>
           )
         },

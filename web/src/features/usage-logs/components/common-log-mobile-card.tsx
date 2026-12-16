@@ -326,21 +326,19 @@ export function CommonLogMobileCard<TData>(props: {
           {cacheRead > 0 && (
             <span>
               {t('Cache')} ↓ {cacheRead.toLocaleString()}
-              {cacheHitRate !== null && (
-                <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[11px]'>
-                  {formatPercent(cacheHitRate, locale)}
-                </span>
-              )}
             </span>
           )}
           {cacheWrite > 0 && (
             <span>
               {t('Cache')} ↑ {cacheWrite.toLocaleString()}
-              {cacheRead === 0 && cacheHitRate !== null && (
-                <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[11px]'>
-                  {formatPercent(cacheHitRate, locale)}
-                </span>
-              )}
+            </span>
+          )}
+          {(cacheRead > 0 || cacheWrite > 0) && cacheHitRate !== null && (
+            <span>
+              {t('Hit Rate')}{' '}
+              <span className='text-foreground tabular-nums'>
+                {formatPercent(cacheHitRate, locale)}
+              </span>
             </span>
           )}
         </div>
