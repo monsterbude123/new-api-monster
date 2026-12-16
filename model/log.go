@@ -57,6 +57,28 @@ func applyExplicitLogTextFilter(tx *gorm.DB, column string, value string) (*gorm
 	return tx.Where(column+" = ?", value), nil
 }
 
+// applyTokenNameFilter matches a token-name filter. The log row stores the
+// token name as a request-time snapshot, so after a rename the older rows
+// keep the old name: the filter matches the snapshot name OR — through
+// token_id — the token currently holding that name, which finds pre-rename
+// rows under the new name. The value is trimmed so a stray space does not
+// hide every row; a value left empty after trimming filters nothing.
+func applyTokenNameFilter(tx *gorm.DB, table string, tokenName string) *gorm.DB {
+	name := strings.TrimSpace(tokenName)
+	if name == "" {
+		return tx
+	}
+	prefix := table
+	if prefix != "" {
+		prefix += "."
+	}
+	return tx.Where(
+		"("+prefix+"token_name = ? OR "+prefix+"token_id IN (SELECT id FROM tokens WHERE name = ?))",
+		name,
+		name,
+	)
+}
+
 func buildLogLikeCondition(column string, value string) (string, string, error) {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		pattern, err := sanitizeClickHouseLikePattern(value)
@@ -532,9 +554,7 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", f.Username); err != nil {
 		return nil, err
 	}
-	if f.TokenName != "" {
-		tx = tx.Where("logs.token_name = ?", f.TokenName)
-	}
+	applyTokenNameFilter(tx, "logs", f.TokenName)
 	if f.RequestId != "" {
 		tx = tx.Where("logs.request_id = ?", f.RequestId)
 	}
@@ -745,9 +765,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		if query, filterErr = applyExplicitLogTextFilter(query, "model_name", modelName); filterErr != nil {
 			return nil, filterErr
 		}
-		if tokenName != "" {
-			query = query.Where("token_name = ?", tokenName)
-		}
+		applyTokenNameFilter(query, "", tokenName)
 		if channel != 0 {
 			query = query.Where("channel_id = ?", channel)
 		}
@@ -834,9 +852,7 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if username != "" {
 		tx = tx.Where("username = ?", username)
 	}
-	if tokenName != "" {
-		tx = tx.Where("token_name = ?", tokenName)
-	}
+	applyTokenNameFilter(tx, "", tokenName)
 	if startTimestamp != 0 {
 		tx = tx.Where("created_at >= ?", startTimestamp)
 	}

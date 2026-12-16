@@ -173,31 +173,42 @@ export function buildApiParams(config: {
     if (Array.isArray(value) && value.length === 1) {
       return parseType(value[0])
     }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value
+    }
     if (typeof value === 'string' && value !== '') {
       return parseType(value)
     }
     return undefined
   }
 
+  // Text filters are trimmed: a stray leading/trailing space (pasted names,
+  // IME tails) must not silently turn an exact backend match into zero rows.
+  const textParam = (value: unknown): string => String(value ?? '').trim()
+
   // Build base params from search params
   const params: GetLogsParams = {
     p: page,
     page_size: pageSize,
     ...(searchParams.type ? { type: processType(searchParams.type) } : {}),
-    ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
-    ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
+    ...(textParam(searchParams.model)
+      ? { model_name: textParam(searchParams.model) }
+      : {}),
+    ...(textParam(searchParams.token)
+      ? { token_name: textParam(searchParams.token) }
+      : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
     ...(isAdmin && searchParams.channel
       ? { channel: Number(searchParams.channel) || 0 }
       : {}),
-    ...(isAdmin && searchParams.username
-      ? { username: String(searchParams.username) }
+    ...(isAdmin && textParam(searchParams.username)
+      ? { username: textParam(searchParams.username) }
       : {}),
-    ...(searchParams.requestId
-      ? { request_id: String(searchParams.requestId) }
+    ...(textParam(searchParams.requestId)
+      ? { request_id: textParam(searchParams.requestId) }
       : {}),
-    ...(searchParams.upstreamRequestId
-      ? { upstream_request_id: String(searchParams.upstreamRequestId) }
+    ...(textParam(searchParams.upstreamRequestId)
+      ? { upstream_request_id: textParam(searchParams.upstreamRequestId) }
       : {}),
     ...buildTimeRangeParams(searchParams, false),
   }
@@ -212,10 +223,10 @@ export function buildApiParams(config: {
           params.type = processType(value)
           break
         case 'model_name':
-          params.model_name = String(value)
+          params.model_name = textParam(value)
           break
         case 'token_name':
-          params.token_name = String(value)
+          params.token_name = textParam(value)
           break
         case 'group':
           params.group = String(value)
@@ -224,7 +235,7 @@ export function buildApiParams(config: {
           if (isAdmin) params.channel = Number(value) || 0
           break
         case 'username':
-          if (isAdmin) params.username = String(value)
+          if (isAdmin) params.username = textParam(value)
           break
       }
     })
