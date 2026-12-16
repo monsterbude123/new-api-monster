@@ -47,13 +47,16 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatPercent, formatTimestampToDate } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatPercent,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
-
-import { toIntlLocale } from '@/i18n/languages'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
@@ -779,7 +782,7 @@ export function useCommonLogsColumns(
                     <span className='text-muted-foreground/60'>
                       {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
                       {cacheHitRate !== null && (
-                        <span className='text-foreground/70 ml-1 font-mono'>
+                        <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[10px]'>
                           {formatPercent(cacheHitRate, locale)}
                         </span>
                       )}
@@ -789,7 +792,7 @@ export function useCommonLogsColumns(
                     <span className='text-muted-foreground/60'>
                       ↑ {cacheWriteTokens.toLocaleString()}
                       {cacheReadTokens === 0 && cacheHitRate !== null && (
-                        <span className='text-foreground/70 ml-1 font-mono'>
+                        <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[10px]'>
                           {formatPercent(cacheHitRate, locale)}
                         </span>
                       )}

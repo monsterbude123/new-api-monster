@@ -27,11 +27,14 @@ import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
-import { formatLogQuota, formatPercent, formatTimestampToDate } from '@/lib/format'
-
-import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatLogQuota,
+  formatPercent,
+  formatTimestampToDate,
+} from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
 import {
@@ -324,7 +327,7 @@ export function CommonLogMobileCard<TData>(props: {
             <span>
               {t('Cache')} ↓ {cacheRead.toLocaleString()}
               {cacheHitRate !== null && (
-                <span className='text-muted-foreground ml-1'>
+                <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[11px]'>
                   {formatPercent(cacheHitRate, locale)}
                 </span>
               )}
@@ -334,7 +337,7 @@ export function CommonLogMobileCard<TData>(props: {
             <span>
               {t('Cache')} ↑ {cacheWrite.toLocaleString()}
               {cacheRead === 0 && cacheHitRate !== null && (
-                <span className='text-muted-foreground ml-1'>
+                <span className='bg-muted/30 text-muted-foreground ml-1.5 rounded px-1 py-px font-mono text-[11px]'>
                   {formatPercent(cacheHitRate, locale)}
                 </span>
               )}
