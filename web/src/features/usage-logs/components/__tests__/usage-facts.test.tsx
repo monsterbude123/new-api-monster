@@ -270,11 +270,14 @@ describe('usage facts billing details', () => {
     expect(
       screen.getByText('Input Tokens').nextElementSibling
     ).toHaveTextContent('1,000')
-    expect(
-      screen
-        .getAllByText('Cache Read')
-        .some((label) => label.nextElementSibling?.textContent === '300')
-    ).toBe(true)
+    // The dialog's cache read row carries the request's cached read tokens
+    // and the share of the input tokens the prompt cache served.
+    const cacheReadRow = screen
+      .getAllByText('Cache Read')
+      .map((label) => label.nextElementSibling?.textContent ?? '')
+      .find((value) => value.startsWith('300'))
+    expect(cacheReadRow).toBeDefined()
+    expect(cacheReadRow).toContain('23.08%')
   })
 
   beforeAll(() => {

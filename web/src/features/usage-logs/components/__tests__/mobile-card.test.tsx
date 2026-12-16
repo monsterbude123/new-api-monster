@@ -226,6 +226,42 @@ it('keeps input, output and cache quantities readable without empty metric cells
   expect(screen.getByText('Cache ↑ 200')).toBeVisible()
 })
 
+it('shows the cache hit rate of the request next to the cached input tokens', () => {
+  renderLogs()
+  // 300 cached read tokens over 1700 input tokens (1200 prompt + 300 cache
+  // read + 200 cache write).
+  expect(screen.getByText('17.65%')).toBeVisible()
+})
+
+it('omits the cache hit rate when the request carries no input token', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        other: JSON.stringify({}),
+      },
+    ],
+  })
+  expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+})
+
+it('shows the cache hit rate on a write-only row so every cached row carries a ratio', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        prompt_tokens: 619,
+        completion_tokens: 1110,
+        other: JSON.stringify({ cache_creation_tokens: 103872 }),
+      },
+    ],
+  })
+  // Nothing was read from the cache, so the hit rate is zero.
+  expect(screen.getByText('0%')).toBeVisible()
+})
+
 it('shows the established empty state when no logs exist', () => {
   renderLogs({ logs: [] })
   expect(screen.getByText('No Logs Found')).toBeVisible()

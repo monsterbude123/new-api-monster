@@ -49,14 +49,15 @@ import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { formatLogQuota, formatPercent, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
+
+import { toIntlLocale } from '@/i18n/languages'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
-  formatCacheHitRate,
   formatModelName,
   decodeBillingExprB64,
   getCacheHitRate,
@@ -356,7 +357,8 @@ export function useCommonLogsColumns(
   isRoot: boolean,
   showBillingSource = false
 ): ColumnDef<UsageLog>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const currency = useSystemConfigStore((state) => state.config.currency)
   return useMemo(() => {
     const columns: ColumnDef<UsageLog>[] = [
@@ -778,7 +780,7 @@ export function useCommonLogsColumns(
                       {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
                       {cacheHitRate !== null && (
                         <span className='text-foreground/70 ml-1 font-mono'>
-                          {formatCacheHitRate(cacheHitRate)}
+                          {formatPercent(cacheHitRate, locale)}
                         </span>
                       )}
                     </span>
@@ -786,6 +788,11 @@ export function useCommonLogsColumns(
                   {cacheWriteTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       ↑ {cacheWriteTokens.toLocaleString()}
+                      {cacheReadTokens === 0 && cacheHitRate !== null && (
+                        <span className='text-foreground/70 ml-1 font-mono'>
+                          {formatPercent(cacheHitRate, locale)}
+                        </span>
+                      )}
                     </span>
                   )}
                 </div>

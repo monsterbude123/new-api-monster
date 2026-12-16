@@ -399,14 +399,6 @@ export function getCacheHitRate(
   return (cacheReadTokens / inputTokens) * 100
 }
 
-/**
- * The cache hit rate of one request, formatted for display.
- */
-export function formatCacheHitRate(rate: number | null): string {
-  if (rate == null || !Number.isFinite(rate)) return '--'
-  return `${rate.toFixed(1)}%`
-}
-
 export function getTieredBillingSummary(
   other: LogOtherData | null,
   modelName?: string

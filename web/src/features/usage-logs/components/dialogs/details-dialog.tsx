@@ -70,9 +70,11 @@ import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
+import { formatLogQuota, formatPercent, formatTokens, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+
+import { toIntlLocale } from '@/i18n/languages'
 
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
@@ -94,7 +96,6 @@ import {
   formatTimingSegment,
   formatTimingTimeout,
   getCacheHitRate,
-  formatCacheHitRate,
 } from '../../lib/format'
 import { buildQuotaAuditOperation } from '../../lib/quota-audit-operation'
 import {
@@ -411,7 +412,8 @@ function BillingBreakdown(props: {
 }
 
 function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { log, other } = props
 
   const promptTokens = log.prompt_tokens || 0
@@ -452,7 +454,7 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
       value:
         cacheHitRate === null
           ? cacheRead.toLocaleString()
-          : `${cacheRead.toLocaleString()} (${formatCacheHitRate(cacheHitRate)})`,
+          : `${cacheRead.toLocaleString()} (${formatPercent(cacheHitRate, locale)})`,
     })
   }
 

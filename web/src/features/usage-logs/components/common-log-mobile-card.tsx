@@ -29,11 +29,12 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
-import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { formatLogQuota, formatPercent, formatTimestampToDate } from '@/lib/format'
+
+import { toIntlLocale } from '@/i18n/languages'
 
 import type { UsageLog } from '../data/schema'
 import {
-  formatCacheHitRate,
   formatModelName,
   getCacheHitRate,
   logTokenName,
@@ -68,7 +69,8 @@ export function CommonLogMobileCard<TData>(props: {
   log: UsageLog
   cells: Map<string, Cell<TData, unknown>>
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const context = useUsageLogsContext()
   const { isAdminView } = useLogsViewScope()
   const [selectedField, setSelectedField] = useState<FieldName | null>(null)
@@ -323,7 +325,7 @@ export function CommonLogMobileCard<TData>(props: {
               {t('Cache')} ↓ {cacheRead.toLocaleString()}
               {cacheHitRate !== null && (
                 <span className='text-muted-foreground ml-1'>
-                  {formatCacheHitRate(cacheHitRate)}
+                  {formatPercent(cacheHitRate, locale)}
                 </span>
               )}
             </span>
@@ -331,6 +333,11 @@ export function CommonLogMobileCard<TData>(props: {
           {cacheWrite > 0 && (
             <span>
               {t('Cache')} ↑ {cacheWrite.toLocaleString()}
+              {cacheRead === 0 && cacheHitRate !== null && (
+                <span className='text-muted-foreground ml-1'>
+                  {formatPercent(cacheHitRate, locale)}
+                </span>
+              )}
             </span>
           )}
         </div>
