@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { QueueFeedEntry } from '../../lib/concurrency-transform'
@@ -79,8 +79,11 @@ describe('QueueFeedCard', () => {
   test('shows settled rows after switching to the All chip', () => {
     render(<QueueFeedCard entries={ENTRIES} />)
 
+    // The status chips are their own labelled group; the "All" dimension
+    // tag also exists, so the query must be scoped to the status group.
+    const statusGroup = screen.getByRole('group', { name: 'Status filter' })
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: 'All' }))
+      fireEvent.click(within(statusGroup).getByRole('button', { name: 'All' }))
     })
 
     // 全部视图：已结束的行回到列表（ended 28s after start）。
@@ -88,6 +91,96 @@ describe('QueueFeedCard', () => {
     expect(screen.getByText('(28s)')).toBeInTheDocument()
     // 滞留中的行也保留（全部 = 滞留 + 已结束）。
     expect(screen.getByText('Processing')).toBeInTheDocument()
+  })
+
+  test('filters rows through dimension and value tags', () => {
+    render(<QueueFeedCard entries={ENTRIES} />)
+
+    // Dimension tags: picking a dimension reveals its distinct value tags.
+    const dimGroup = screen.getByRole('group', { name: 'Filter dimension' })
+    act(() => {
+      fireEvent.click(
+        within(dimGroup).getByRole('button', { name: 'Token Name' })
+      )
+    })
+    const valueGroup = screen.getByRole('group', { name: 'Filter values' })
+    expect(
+      within(valueGroup).getByRole('button', {
+        name: /^工业智能体-周剑波白诚/,
+      })
+    ).toBeInTheDocument()
+
+    // Filtering to the already-ended key leaves the stuck view empty.
+    act(() => {
+      fireEvent.click(
+        within(valueGroup).getByRole('button', { name: /^AI基础技术部-贾友林/ })
+      )
+    })
+    expect(screen.getByText('No stuck requests right now.')).toBeInTheDocument()
+
+    // Back to the running key: the processing row returns.
+    act(() => {
+      fireEvent.click(
+        within(valueGroup).getByRole('button', {
+          name: /^工业智能体-周剑波白诚/,
+        })
+      )
+    })
+    expect(screen.getByText('Processing')).toBeInTheDocument()
+  })
+
+  test('sorts longest-stuck first and flips with the direction button', () => {
+    const stuck: QueueFeedEntry[] = [
+      { ...ENTRIES[0], id: 11, startedAt: NOW - 4_000, endedAt: 0 },
+      // A queued request waiting 6m40s — the true longest-stuck row.
+      {
+        ...ENTRIES[0],
+        id: 12,
+        startedAt: 0,
+        enqueuedAt: NOW - 400_000,
+        endedAt: 0,
+      },
+    ]
+    render(<QueueFeedCard entries={stuck} />)
+
+    // Default (desc): the 400s queued row sits above the 4s running one.
+    const queuedElapsed = screen.getByText('6m40s')
+    const runningElapsed = screen.getByText('4s')
+    expect(
+      queuedElapsed.compareDocumentPosition(runningElapsed) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    // Flip direction: shortest first.
+    act(() => {
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Sorted by duration, longest first',
+        })
+      )
+    })
+    expect(
+      runningElapsed.compareDocumentPosition(queuedElapsed) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  test('switches between list, bar and line views', () => {
+    render(<QueueFeedCard entries={ENTRIES} />)
+    expect(screen.getByText('Processing')).toBeInTheDocument()
+
+    // Bar view: the chart container renders, feed rows leave the screen.
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Bar chart' }))
+    })
+    expect(document.querySelector("[data-slot='chart']")).not.toBeNull()
+    expect(screen.queryByText('Processing')).not.toBeInTheDocument()
+
+    // Line view: one in-flight row cannot form a line — collecting placeholder.
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Line chart' }))
+    })
+    expect(screen.getByText('Collecting samples…')).toBeInTheDocument()
   })
 
   test('marks queued rows with their live wait', () => {

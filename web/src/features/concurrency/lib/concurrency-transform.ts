@@ -405,6 +405,28 @@ export interface ChannelRoutingHealthRow {
   FirstChunkEWMA?: number
   Multiplier: number
   LastSampleAt: string
+  /** Responded requests per minute over the request's window (consume-log aggregate); 0 = none. */
+  reqPerMin?: number
+  /** Completion tokens per second over the request's window; 0 = none. */
+  tokensPerSec?: number
+  /** The window these aggregates were computed over (seconds). */
+  windowSeconds?: number
+}
+
+/**
+ * One (channel, model, time bucket) cell of the optional `series` payload —
+ * the routing-health card's per-channel line view. camelCase fields with
+ * json tags on the backend side; bucketStart is unix SECONDS.
+ */
+export interface ChannelThroughputBucketPoint {
+  channelId: number
+  modelName: string
+  /** Display channel name resolved by the backend; empty when the channel is gone. */
+  channelName?: string
+  bucketStart: number
+  reqPerMin: number
+  tokensPerSec: number
+  bucketSeconds: number
 }
 
 /** Pre-formatted display strings for one routing-health table row. */
@@ -412,16 +434,18 @@ export interface ChannelRoutingHealthDisplay {
   successRate: string
   latencyMs: string
   firstChunkMs: string
+  reqPerMin: string
+  tokensPerSec: string
   multiplier: string
   lastSampleAt: string
 }
 
 /**
  * Formats a routing-health row for the channel load card: success EWMA as a
- * percentage, latency rounded to whole milliseconds, multiplier pinned to
- * two decimals, and the RFC3339 sample time as local YYYY-MM-DD HH:mm:ss.
- * An unparsable timestamp renders as a dash so a bad value can never surface
- * "Invalid Date" in the table.
+ * percentage, latency rounded to whole milliseconds, throughput to one
+ * decimal, multiplier pinned to two decimals, and the RFC3339 sample time as
+ * local YYYY-MM-DD HH:mm:ss. An unparsable timestamp renders as a dash so a
+ * bad value can never surface "Invalid Date" in the table.
  */
 export function formatRoutingHealthRow(
   row: ChannelRoutingHealthRow
@@ -433,9 +457,23 @@ export function formatRoutingHealthRow(
     firstChunkMs: row.FirstChunkEWMA
       ? String(Math.round(row.FirstChunkEWMA))
       : '-',
+    reqPerMin: (row.reqPerMin ?? 0).toFixed(1),
+    tokensPerSec: (row.tokensPerSec ?? 0).toFixed(1),
     multiplier: row.Multiplier.toFixed(2),
     lastSampleAt: Number.isNaN(when.getTime()) ? '-' : formatDateTimeStr(when),
   }
+}
+
+/**
+ * Compact label for a window length in seconds: whole days/hours/minutes
+ * ("7d", "1h", "15m"), minutes otherwise. Used by the routing-health badge
+ * to state which window the throughput columns aggregate.
+ */
+export function formatWindowLabel(seconds: number): string {
+  if (seconds >= 86400 && seconds % 86400 === 0) return `${seconds / 86400}d`
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600}h`
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}m`
+  return `${Math.max(1, Math.round(seconds / 60))}m`
 }
 
 /** Verdict band tone: success = all clear, warning = watch, destructive = act. */

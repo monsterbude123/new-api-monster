@@ -7,7 +7,7 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -91,6 +91,9 @@ describe('RoutingHealthCard', () => {
     expect(screen.getByRole('cell', { name: '2.00' })).toBeInTheDocument()
     expect(screen.getByRole('cell', { name: 'Channel #5' })).toBeInTheDocument()
     expect(screen.getByRole('cell', { name: '0.42' })).toBeInTheDocument()
+    // The windowed throughput columns aggregate nothing without window
+    // traffic in the mocked payload: both pairs report honest zeros.
+    expect(screen.getAllByRole('cell', { name: '0.0' })).toHaveLength(4)
     // Header + one row per (channel, model) pair.
     expect(screen.getAllByRole('row')).toHaveLength(3)
     expect(screen.getAllByText(LOCAL_TIME)).toHaveLength(2)
@@ -100,6 +103,30 @@ describe('RoutingHealthCard', () => {
     expect(
       screen.getByRole('img', { name: MULTIPLIER_NOTE })
     ).toBeInTheDocument()
+  })
+
+  test('sorts by the clicked column and flips direction', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: ROWS },
+    })
+    renderCard()
+
+    await screen.findByRole('cell', { name: 'Channel #3' })
+    const firstDataRow = () => screen.getAllByRole('row')[1].textContent
+    // Default sort (window req/min desc) has all-zero ties, so the
+    // endpoint order (channel 3 then 5) is preserved.
+    expect(firstDataRow()).toContain('Channel #3')
+
+    // Clicking Latency EWMA sorts descending first: 843.4 beats 160.6.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Sort by Latency EWMA (ms)' })
+    )
+    expect(firstDataRow()).toContain('Channel #5')
+    // Clicking again flips to ascending.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Sort by Latency EWMA (ms)' })
+    )
+    expect(firstDataRow()).toContain('Channel #3')
   })
 
   test('shows the resolved channel display name with the id beside it', async () => {

@@ -7,6 +7,7 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Progress } from '@/components/ui/progress'
@@ -20,11 +21,21 @@ import {
 } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
+import { sortRows, useColumnSort } from '../hooks/use-column-sort'
 import {
-  sortByUtilization,
   utilizationTone,
   type ConcurrencyScopeSnapshot,
 } from '../lib/concurrency-transform'
+import { SortableTableHead } from './sortable-table-head'
+
+type ScopeSortKey =
+  | 'scope'
+  | 'subject'
+  | 'model'
+  | 'current'
+  | 'queued'
+  | 'oldest'
+  | 'utilization'
 
 interface ScopeTableProps {
   scopes: ConcurrencyScopeSnapshot[]
@@ -57,7 +68,8 @@ const CHIP_TONE: Record<ReturnType<typeof utilizationTone>, string> = {
 
 /**
  * Lists every active concurrency bucket, sorted by descending utilisation
- * so the hottest entries surface first. Unlimited scopes (limit=0) render
+ * by default (hottest first); every column head is clickable and flips
+ * asc/desc. Unlimited scopes (limit=0) render
  * their utilisation as "unlimited" with no bar to make the no-cap case
  * visually distinct from capped-but-quiet buckets. The body is the card's
  * scroll area (`h-full min-h-0 overflow-y-auto`) with a sticky head, so a
@@ -65,7 +77,40 @@ const CHIP_TONE: Record<ReturnType<typeof utilizationTone>, string> = {
  */
 export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
   const { t } = useTranslation()
-  const ordered = sortByUtilization(scopes)
+  const { sort, toggleSort } = useColumnSort<ScopeSortKey>({
+    key: 'utilization',
+    dir: 'desc',
+  })
+  const ordered = useMemo(
+    () =>
+      sortRows(scopes, sort, (row, key) => {
+        const fallbackByKind: Record<string, string> = {
+          user: t('User #{{id}}', { id: row.subjectId }),
+          channel: t('Channel #{{id}}', { id: row.subjectId }),
+        }
+        switch (key) {
+          case 'scope':
+            return row.scope
+          case 'subject':
+            return (
+              row.subjectName ||
+              fallbackByKind[row.kind] ||
+              t('Key #{{id}}', { id: row.subjectId })
+            )
+          case 'model':
+            return row.model
+          case 'current':
+            return row.current
+          case 'queued':
+            return row.queued ?? 0
+          case 'oldest':
+            return row.oldestLeaseSeconds ?? 0
+          default:
+            return row.utilization
+        }
+      }),
+    [scopes, sort, t]
+  )
 
   let emptyMessage: string
   if (windowed) {
@@ -84,14 +129,45 @@ export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
       <Table withContainer={false}>
         <TableHeader className='[&_th]:bg-background [&_th]:sticky [&_th]:top-0 [&_th]:z-10'>
           <TableRow>
-            <TableHead>{t('Scope')}</TableHead>
-            <TableHead>{t('Subject')}</TableHead>
-            <TableHead>{t('Model')}</TableHead>
-            <TableHead className='text-right'>{t('Current / limit')}</TableHead>
-            <TableHead className='text-right'>{t('Queued')}</TableHead>
-            <TableHead className='text-right'>
-              {t('Oldest in-flight')}
-            </TableHead>
+            <SortableTableHead
+              label={t('Scope')}
+              sortKey='scope'
+              sort={sort}
+              onToggle={toggleSort}
+            />
+            <SortableTableHead
+              label={t('Subject')}
+              sortKey='subject'
+              sort={sort}
+              onToggle={toggleSort}
+            />
+            <SortableTableHead
+              label={t('Model')}
+              sortKey='model'
+              sort={sort}
+              onToggle={toggleSort}
+            />
+            <SortableTableHead
+              label={t('Current / limit')}
+              sortKey='current'
+              sort={sort}
+              onToggle={toggleSort}
+              alignRight
+            />
+            <SortableTableHead
+              label={t('Queued')}
+              sortKey='queued'
+              sort={sort}
+              onToggle={toggleSort}
+              alignRight
+            />
+            <SortableTableHead
+              label={t('Oldest in-flight')}
+              sortKey='oldest'
+              sort={sort}
+              onToggle={toggleSort}
+              alignRight
+            />
             <TableHead className='min-w-[160px]'>{t('Utilisation')}</TableHead>
           </TableRow>
         </TableHeader>

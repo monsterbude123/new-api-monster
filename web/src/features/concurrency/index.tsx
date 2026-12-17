@@ -53,6 +53,7 @@ export function ConcurrencyAdminPage() {
     customRange,
     onCustomRange,
     isLive,
+    windowSeconds,
     historyLoading,
     displayPoints,
     emptyMessage,
@@ -108,10 +109,10 @@ export function ConcurrencyAdminPage() {
             loading={historyLoading}
           />
 
-          {/* Channel load (EWMA routing) is live-only state: it polls its
-              own endpoint every 3s and stays mounted regardless of the
-              trend window selector above. */}
-          <RoutingHealthCard />
+          {/* Channel load (EWMA routing): the EWMA columns poll live every
+              3s; the windowed throughput columns reuse the page's window
+              (undefined = rolling 15m default while live). */}
+          <RoutingHealthCard windowSeconds={windowSeconds} />
         </div>
       </div>
     </div>

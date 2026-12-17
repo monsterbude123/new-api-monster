@@ -11,6 +11,7 @@ import { api } from '@/lib/api'
 
 import type {
   ChannelRoutingHealthRow,
+  ChannelThroughputBucketPoint,
   ConcurrencyScopeSnapshot,
   ConcurrencySnapshot,
   ConcurrencyTrendPoint,
@@ -30,16 +31,30 @@ export async function getConcurrencySnapshot(): Promise<ConcurrencySnapshot> {
 /**
  * GET /api/concurrency/routing-health (AdminAuth + ConcurrencyRead) — EWMA
  * routing health per (channel, model) pair, sorted by ChannelID then Model.
- * Unlike the snapshot endpoint, the rows sit one level deeper: the response
- * body is { success, data: Row[] }, so this returns `res.data.data`. Empty
- * array on cold start (no samples since boot). Field names stay PascalCase
- * (Go struct fields without json tags).
+ * The rows sit one level deeper ({ success, data: Row[] }). Field names stay
+ * PascalCase for the EWMA part (Go struct fields without json tags); the
+ * windowed throughput fields arrive camelCase (tagged on the backend).
+ *
+ * `windowSeconds` selects the span the req/min and tokens/s columns
+ * aggregate (backend default 15m, clamp [1m, 7d]); `withSeries` adds the
+ * per-(channel, model) time buckets for the card's line view.
  */
-export async function getChannelRoutingHealth(): Promise<
-  ChannelRoutingHealthRow[]
-> {
-  const res = await api.get('/api/concurrency/routing-health')
-  return res.data.data
+export interface RoutingHealthResponse {
+  rows: ChannelRoutingHealthRow[]
+  series: ChannelThroughputBucketPoint[]
+}
+
+export async function getChannelRoutingHealth(
+  windowSeconds?: number,
+  withSeries?: boolean
+): Promise<RoutingHealthResponse> {
+  const res = await api.get('/api/concurrency/routing-health', {
+    params: {
+      ...(windowSeconds ? { window: Math.round(windowSeconds) } : {}),
+      ...(withSeries ? { series: 1 } : {}),
+    },
+  })
+  return { rows: res.data.data, series: res.data.series ?? [] }
 }
 
 export interface ConcurrencyHistoryResponse {

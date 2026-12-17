@@ -48,6 +48,8 @@ export interface ConcurrencyWindowState {
   customRange: CustomWindowRange
   onCustomRange: (next: CustomWindowRange) => void
   isLive: boolean
+  /** Selected window's span in seconds; undefined while live. */
+  windowSeconds: number | undefined
   historyLoading: boolean
   displayPoints: ConcurrencyTrendPoint[]
   emptyMessage: string | undefined
@@ -116,6 +118,11 @@ export function useConcurrencyWindow(
 
   const isLive = windowMode === 'live'
   const historyQuery = useConcurrencyHistory(range)
+  // The routing-health card's throughput columns reuse THIS window: live
+  // keeps the rolling backend default (undefined), presets/custom pass
+  // their exact span so "时间窗口内" is the same window everywhere.
+  const windowSeconds =
+    isLive || !range ? undefined : Math.round((range.end - range.start) / 1000)
   const displayPoints: ConcurrencyTrendPoint[] = isLive
     ? trend
     : (historyQuery.data?.points ?? [])
@@ -180,6 +187,7 @@ export function useConcurrencyWindow(
     customRange,
     onCustomRange,
     isLive,
+    windowSeconds,
     historyLoading: historyQuery.isLoading,
     displayPoints,
     emptyMessage,
