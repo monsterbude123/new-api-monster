@@ -88,6 +88,7 @@ export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
             <TableHead>{t('Subject')}</TableHead>
             <TableHead>{t('Model')}</TableHead>
             <TableHead className='text-right'>{t('Current / limit')}</TableHead>
+            <TableHead className='text-right'>{t('Queued')}</TableHead>
             <TableHead className='min-w-[160px]'>{t('Utilisation')}</TableHead>
           </TableRow>
         </TableHeader>
@@ -95,7 +96,7 @@ export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
           {ordered.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={5}
+                colSpan={6}
                 className='text-muted-foreground py-8 text-center'
               >
                 {emptyMessage}
@@ -143,6 +144,24 @@ export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
                     {s.current}
                     {' / '}
                     {capped ? s.limit : '∞'}
+                  </TableCell>
+                  <TableCell className='text-right tabular-nums'>
+                    {/* Requests waiting in the bounded queue that track this
+                        scope; a waiting request counts in every scope of its
+                        batch, so per-row numbers do not sum to the page's
+                        queued total. */}
+                    {(s.queued ?? 0) > 0 ? (
+                      <span
+                        className={cn(
+                          'rounded-md px-1 py-0.5 text-xs font-semibold',
+                          CHIP_TONE.warning
+                        )}
+                      >
+                        {s.queued}
+                      </span>
+                    ) : (
+                      <span className='text-muted-foreground'>0</span>
+                    )}
                   </TableCell>
                   <TableCell>
                     {capped ? (

@@ -141,6 +141,15 @@ func GetConcurrencySnapshot(c *gin.Context) {
 		return
 	}
 	enrichSnapshotLimits(snap)
+	// Per-scope queue depth: merge the wait queue's per-scope positions into
+	// the rows so the bucket table shows WHICH key/user/channel requests are
+	// waiting on; the envelope's Queued keeps the request-level total.
+	queuedByScope := concurrency.DefaultWaitQueue().QueuedByScope()
+	for i := range snap {
+		if n := queuedByScope[snap[i].Scope]; n > 0 {
+			snap[i].Queued = n
+		}
+	}
 	c.JSON(http.StatusOK, SnapshotResponse{
 		Scopes:      snap,
 		GeneratedAt: nowUnixMilli(),

@@ -127,6 +127,30 @@ func TestWaitQueue_TotalCountsEveryScope(t *testing.T) {
 	assert.Equal(t, 0, q.Total())
 }
 
+// QueuedByScope 返回每个 scope 的排队占位副本：一个等待请求计入它涉及的每个
+// scope，所以跨行不可加；返回的是副本，改动不得影响队列本体。
+func TestWaitQueue_QueuedByScope(t *testing.T) {
+	q := NewWaitQueue()
+
+	leaveA, ok := q.TryEnter([]ScopeLimit{scope("key:9:a", 10), scope("user:9:*", 10)}, 1, 128)
+	require.True(t, ok)
+	leaveB, ok := q.TryEnter([]ScopeLimit{scope("key:9:a", 10)}, 1, 128)
+	require.True(t, ok)
+
+	rows := q.QueuedByScope()
+	assert.Equal(t, 2, rows[ScopeKey("key:9:a")], "both waiters track the key bucket")
+	assert.Equal(t, 1, rows[ScopeKey("user:9:*")], "only waiter A tracks the user bucket")
+	assert.Equal(t, 2, q.Total(), "per-scope rows must not change the request-level total")
+
+	// 副本语义：改返回值不得穿透到队列。
+	rows[ScopeKey("key:9:a")] = 99
+	assert.Equal(t, 2, q.QueuedByScope()[ScopeKey("key:9:a")])
+
+	leaveB()
+	leaveA()
+	assert.Empty(t, q.QueuedByScope())
+}
+
 // 并发安全：go test -race 下多 goroutine 同时入队/出队，计数不得漂移。
 func TestWaitQueue_ConcurrentEnterLeave(t *testing.T) {
 	q := NewWaitQueue()

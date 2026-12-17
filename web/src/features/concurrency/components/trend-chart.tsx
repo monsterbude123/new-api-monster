@@ -43,13 +43,23 @@ interface TrendChartProps {
 export function TrendChart({ points, emptyMessage }: TrendChartProps) {
   const { t } = useTranslation()
 
-  // One series; the tooltip header reuses the KPI title so the chart and the
-  // tile above speak the same language without a new translation key.
+  // Backlog series appears only when the window actually saw queueing — an
+  // always-rendered zero line would just be chart noise (live queues drain
+  // within the 10s max wait, so most windows never have any).
+  const hasQueued = points.some((p) => (p.queued ?? 0) > 0)
   const chartConfig = {
     inFlight: {
       label: t('Total in-flight requests'),
       color: 'var(--chart-1)',
     },
+    ...(hasQueued
+      ? {
+          queued: {
+            label: t('Queued'),
+            color: 'var(--chart-2)',
+          },
+        }
+      : {}),
   } satisfies ChartConfig
 
   if (points.length < 2) {
@@ -62,7 +72,11 @@ export function TrendChart({ points, emptyMessage }: TrendChartProps) {
     )
   }
 
-  const data = points.map((p) => ({ t: p.t, inFlight: p.inFlight }))
+  const data = points.map((p) => ({
+    t: p.t,
+    inFlight: p.inFlight,
+    queued: p.queued ?? 0,
+  }))
 
   return (
     <ChartContainer
@@ -103,6 +117,17 @@ export function TrendChart({ points, emptyMessage }: TrendChartProps) {
           // pulse; data updates should be instant, not morphed.
           isAnimationActive={false}
         />
+        {hasQueued && (
+          <Area
+            dataKey='queued'
+            type='stepAfter'
+            stroke='var(--color-queued)'
+            fill='var(--color-queued)'
+            fillOpacity={0.15}
+            strokeWidth={2}
+            isAnimationActive={false}
+          />
+        )}
       </AreaChart>
     </ChartContainer>
   )

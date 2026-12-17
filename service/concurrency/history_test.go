@@ -55,6 +55,13 @@ func TestHistoryRecorderSamplesAndPurges(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, recentName), []byte("yesterday\n"), 0o644))
 
 	rejectionsBefore := RejectionCount()
+	// Seed one bounded-queue waiter so samples carry the queue depth.
+	queue := DefaultWaitQueue()
+	queue.Reset()
+	t.Cleanup(queue.Reset)
+	leave, ok := queue.TryEnter([]ScopeLimit{{Scope: ScopeKey("user:7:*"), Limit: 1}}, 4, 128)
+	require.True(t, ok)
+	t.Cleanup(leave)
 	rec := NewHistoryRecorder(lim, dir, 20*time.Millisecond)
 	rec.Start()
 	t.Cleanup(rec.Stop)
@@ -79,6 +86,8 @@ func TestHistoryRecorderSamplesAndPurges(t *testing.T) {
 		"the user axis sums to the unique in-flight count; the key bucket must not double it")
 	assert.GreaterOrEqual(t, first.Rejections, rejectionsBefore,
 		"samples carry the monotonic rejection counter")
+	assert.Equal(t, 1, first.Queued,
+		"samples carry the bounded-queue depth at sampling time")
 	assert.Positive(t, first.TS, "samples carry a unix-millis timestamp")
 
 	kinds := map[string]string{}
@@ -135,18 +144,25 @@ func TestReadHistoryFiltersAndDownsamples(t *testing.T) {
 	}
 
 	// Today: 800 points at 10s spacing, all inside the requested window,
-	// with one unmistakable spike at index 400 (inFlight 42).
+	// with one unmistakable in-flight spike at index 400 (42) and an
+	// independent queued spike at index 200 (7) — the two peaks must both
+	// survive downsampling even though they live in different samples.
 	base := now.Add(-3 * time.Hour).Truncate(time.Second)
 	dense := make([]historySample, 0, 800)
 	for i := range 800 {
 		inFlight := i % 5
+		queued := i % 3
 		if i == 400 {
 			inFlight = 42
+		}
+		if i == 200 {
+			queued = 7
 		}
 		dense = append(dense, historySample{
 			TS:         base.Add(time.Duration(i) * 10 * time.Second).UnixMilli(),
 			InFlight:   inFlight,
 			Rejections: int64(i),
+			Queued:     queued,
 			Scopes: []historyScope{
 				{Scope: "key:1:*", Kind: "key", Current: inFlight},
 				{Scope: "user:7:*", Kind: "user", Current: 2},
@@ -182,6 +198,13 @@ func TestReadHistoryFiltersAndDownsamples(t *testing.T) {
 		}
 	}
 	require.Equal(t, 42, peak, "downsampling must preserve the in-flight spike")
+	peakQueued := 0
+	for _, p := range points {
+		if p.Queued > peakQueued {
+			peakQueued = p.Queued
+		}
+	}
+	require.Equal(t, 7, peakQueued, "downsampling must preserve the queued spike independently of in-flight")
 	require.EqualValues(t, 799, points[len(points)-1].Rejections,
 		"the newest point keeps its exact rejection counter (no clamping)")
 

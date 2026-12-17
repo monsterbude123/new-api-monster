@@ -93,4 +93,25 @@ describe('KpiCards combined gauge', () => {
 
     expect(screen.getByText('3')).toBeInTheDocument()
   })
+
+  test('shows the bounded-queue depth as its own live tile', () => {
+    renderKpi({ scopes: SCOPES, queued: 4 })
+
+    expect(screen.getByText('Queued')).toBeInTheDocument()
+    expect(screen.getByText('4')).toBeInTheDocument()
+  })
+
+  test('derives the window peak-queued tile from history points', () => {
+    renderKpi({
+      scopes: SCOPES,
+      windowPoints: [
+        { t: 1000, inFlight: 4, rejections: 0, queued: 2 },
+        { t: 4000, inFlight: 2, rejections: 0, queued: 9 },
+        { t: 7000, inFlight: 1, rejections: 0 },
+      ],
+    })
+
+    expect(screen.getByText('Peak queued')).toBeInTheDocument()
+    expect(screen.getByText('9')).toBeInTheDocument()
+  })
 })

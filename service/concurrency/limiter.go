@@ -106,6 +106,13 @@ type ScopeSnapshot struct {
 	// controller layer after the limiter snapshot (token name / username /
 	// channel name); empty when the subject row is gone or unresolved.
 	SubjectName string `json:"subjectName"`
+	// Queued is the number of requests currently waiting in the gateway's
+	// bounded wait queue whose queued batch covers this scope, merged at the
+	// controller layer from the WaitQueue (always 0 in history scope stats).
+	// One waiting request counts once per scope it tracks, so queued values
+	// are NOT additive across rows — the request-level total is the
+	// snapshot envelope's queued field.
+	Queued int `json:"queued,omitempty"`
 }
 
 // ScopeLimit pairs a scope bucket with the per-request cap that governs it.

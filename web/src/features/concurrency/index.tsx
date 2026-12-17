@@ -83,6 +83,7 @@ export function ConcurrencyAdminPage() {
           scopes={scopes}
           loading={query.isLoading}
           error={query.isError}
+          queued={snapshot?.queued}
           windowPoints={isLive ? null : displayPoints}
           windowLoading={!isLive && historyLoading}
         />

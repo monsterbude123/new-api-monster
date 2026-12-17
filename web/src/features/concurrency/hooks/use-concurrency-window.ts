@@ -84,6 +84,7 @@ export function useConcurrencyWindow(
         t: snapshot.generatedAt,
         inFlight: deriveKpi(snapshot.scopes).totalCurrent,
         rejections: snapshot.rejections ?? 0,
+        queued: snapshot.queued ?? 0,
       })
     )
   }, [snapshot])
@@ -132,6 +133,9 @@ export function useConcurrencyWindow(
       ...ws,
       current,
       utilization: limit > 0 ? current / limit : 0,
+      // Queue depth is live state too (history rows do not record per-scope
+      // queue positions), merged for the same reason as current above.
+      queued: liveByScope.get(ws.scope)?.queued ?? 0,
     }
   })
 

@@ -349,6 +349,7 @@ describe('deriveWindowKpi (historical window tiles)', () => {
       avg: 0,
       rejected: 0,
       activeShare: 0,
+      peakQueued: 0,
     })
   })
 
@@ -365,6 +366,19 @@ describe('deriveWindowKpi (historical window tiles)', () => {
     assert.ok(Math.abs(wk.avg - 2) < 1e-9, 'mean over all samples')
     assert.equal(wk.rejected, 15, 'rising-edge sum 2+8+5, resets ignored')
     assert.ok(Math.abs(wk.activeShare - 0.6) < 1e-9, '3 of 5 samples busy')
+    assert.equal(wk.peakQueued, 0, 'points without queued read as zero backlog')
+  })
+
+  test('peak queued tracks the backlog spike independently of in-flight', () => {
+    const points = [
+      { t: 1000, inFlight: 9, rejections: 0, queued: 1 },
+      { t: 4000, inFlight: 1, rejections: 0, queued: 6 },
+      { t: 7000, inFlight: 8, rejections: 0 },
+      { t: 10000, inFlight: 2, rejections: 0, queued: 3 },
+    ]
+    const wk = deriveWindowKpi(points)
+    assert.equal(wk.peakQueued, 6, 'the queued max wins, absent points read as 0')
+    assert.equal(wk.peak, 9, 'in-flight peak is unaffected by the queued series')
   })
 })
 

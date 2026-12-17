@@ -54,11 +54,13 @@ type historyScope struct {
 
 // historySample is one JSONL record: ts (unix millis), the unique in-flight
 // count (summed over the user axis — exactly what the admin page's KPI
-// shows), the monotonic 429 counter, and every active bucket.
+// shows), the monotonic 429 counter, the gateway's queue depth at that
+// instant, and every active bucket.
 type historySample struct {
 	TS         int64          `json:"ts"`
 	InFlight   int            `json:"inFlight"`
 	Rejections int64          `json:"rejections"`
+	Queued     int            `json:"queued,omitempty"`
 	Scopes     []historyScope `json:"scopes"`
 }
 
@@ -143,6 +145,7 @@ func (r *HistoryRecorder) sample() {
 	line := historySample{
 		TS:         time.Now().UnixMilli(),
 		Rejections: RejectionCount(),
+		Queued:     DefaultWaitQueue().Total(),
 		Scopes:     make([]historyScope, 0, len(snap)),
 	}
 	for _, s := range snap {
@@ -235,6 +238,7 @@ type HistoryPoint struct {
 	TS         int64 `json:"t"`
 	InFlight   int   `json:"inFlight"`
 	Rejections int64 `json:"rejections"`
+	Queued     int   `json:"queued,omitempty"`
 }
 
 // maxHistoryPoints caps one history response. A full 7 days at the 10s
@@ -293,6 +297,7 @@ func ReadHistory(dir string, start, end time.Time) HistoryResult {
 				TS:         s.TS,
 				InFlight:   s.InFlight,
 				Rejections: s.Rejections,
+				Queued:     s.Queued,
 			})
 			for _, b := range s.Scopes {
 				key := ScopeKey(b.Scope)
@@ -340,9 +345,15 @@ func downsampleHistory(points []HistoryPoint, maxPoints int) []HistoryPoint {
 			continue
 		}
 		peak := points[lo]
+		// Queued peaks independently of in-flight: a backlog spike can hide
+		// inside a bucket whose in-flight maximum is elsewhere.
+		peakQueued := points[lo].Queued
 		for _, p := range points[lo+1 : hi] {
 			if p.InFlight > peak.InFlight {
 				peak = p
+			}
+			if p.Queued > peakQueued {
+				peakQueued = p.Queued
 			}
 		}
 		last := points[hi-1]
@@ -350,6 +361,7 @@ func downsampleHistory(points []HistoryPoint, maxPoints int) []HistoryPoint {
 			TS:         last.TS,
 			InFlight:   peak.InFlight,
 			Rejections: last.Rejections,
+			Queued:     peakQueued,
 		})
 	}
 	return out

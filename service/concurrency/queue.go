@@ -92,6 +92,19 @@ func (q *WaitQueue) Total() int {
 	return q.waiting
 }
 
+// QueuedByScope 返回每个 scope 当前排队占位的副本，供快照接口把排队数合并进
+// 各桶行，让运营看到"请求在等哪个桶"。一次 TryEnter 会给请求涉及的每个
+// scope 各 +1，所以这些计数跨行不可加——请求级总数读 Total()。
+func (q *WaitQueue) QueuedByScope() map[ScopeKey]int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	rows := make(map[ScopeKey]int, len(q.queued))
+	for scope, n := range q.queued {
+		rows[scope] = n
+	}
+	return rows
+}
+
 // Reset 清空所有排队占位，回到初始状态。仅用于测试的 Setup/Cleanup，
 // 生产路径不会调用。
 func (q *WaitQueue) Reset() {

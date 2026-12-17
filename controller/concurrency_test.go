@@ -323,7 +323,8 @@ func TestSnapshot_ExposesRejectionCount(t *testing.T) {
 func TestSnapshot_ExposesQueuedCount(t *testing.T) {
 	require.NoError(t, authz.Init(newAuthzDB(t)))
 	previousLimiter := concurrencyLimiter
-	concurrencyLimiter = concurrency.NewMemoryLimiter()
+	limiter := concurrency.NewMemoryLimiter()
+	concurrencyLimiter = limiter
 	t.Cleanup(func() { concurrencyLimiter = previousLimiter })
 
 	queue := concurrency.DefaultWaitQueue()
@@ -342,6 +343,16 @@ func TestSnapshot_ExposesQueuedCount(t *testing.T) {
 	require.True(t, ok)
 	t.Cleanup(leaveOne)
 
+	// Give both scopes in-flight holders so the snapshot emits rows the
+	// per-scope queued merge can attach to (snapshot rows only exist for
+	// scopes with holders).
+	releaseKey, err := limiter.Acquire(context.Background(), concurrency.ScopeKey("key:1:gpt-4o"), 1)
+	require.NoError(t, err)
+	t.Cleanup(releaseKey)
+	releaseUser, err := limiter.Acquire(context.Background(), concurrency.ScopeKey("user:1:*"), 1)
+	require.NoError(t, err)
+	t.Cleanup(releaseUser)
+
 	r := newSnapshotEngine(t, 1, common.RoleAdminUser)
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/api/concurrency/snapshot", nil)
@@ -352,6 +363,15 @@ func TestSnapshot_ExposesQueuedCount(t *testing.T) {
 	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &resp))
 	require.Equal(t, 2, resp.Queued, "the two waiters must be counted as two queued requests")
 	require.Contains(t, w.Body.String(), `"queued"`, "the wire key is part of the frontend contract")
+
+	rowsByScope := map[string]concurrency.ScopeSnapshot{}
+	for _, row := range resp.Scopes {
+		rowsByScope[row.Scope.String()] = row
+	}
+	require.Equal(t, 2, rowsByScope["key:1:gpt-4o"].Queued,
+		"both waiters track the key bucket")
+	require.Equal(t, 1, rowsByScope["user:1:*"].Queued,
+		"only the batch waiter tracks the user bucket")
 }
 
 // fixedDegradedLimiter extends the real MemoryLimiter with a fixed

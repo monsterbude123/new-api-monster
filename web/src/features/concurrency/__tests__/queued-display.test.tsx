@@ -31,7 +31,19 @@ vi.mock('../hooks/use-concurrency-history', () => ({
 
 vi.mock('../hooks/use-concurrency-snapshot', () => {
   const snapshot = {
-    scopes: [],
+    scopes: [
+      {
+        scope: 'key:26:*',
+        kind: 'key',
+        subjectId: 26,
+        model: '*',
+        current: 1,
+        limit: 5,
+        utilization: 0.2,
+        lastUpdatedAt: 1,
+        queued: 3,
+      },
+    ],
     generatedAt: 1_767_225_845_000,
     rejections: 0,
     queued: 7,
@@ -67,6 +79,20 @@ describe('concurrency page queued counter', () => {
     expect(await screen.findByText(/^Queued: 7$/)).toBeInTheDocument()
     expect(screen.getByText(/^Rejected in window: 0$/)).toBeInTheDocument()
     expect(await screen.findByText('Bounded wait queue')).toBeInTheDocument()
+  })
+
+  test('surfaces per-scope queue depth in the bucket table', async () => {
+    renderPage()
+
+    // The bucket table carries its own queued column: the key row shows the
+    // waiters whose queued batch tracks it (3 of the envelope's 7 — per-row
+    // numbers are scope coverage, not the request total).
+    expect(
+      screen.getByRole('columnheader', { name: 'Queued' })
+    ).toBeInTheDocument()
+    const row = (await screen.findByText('key:26:*')).closest('tr')
+    expect(row).not.toBeNull()
+    expect(row).toHaveTextContent('3')
   })
 
   test('hides the queued count when a historical window is selected', async () => {

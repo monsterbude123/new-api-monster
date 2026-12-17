@@ -32,6 +32,14 @@ export interface ConcurrencyScopeSnapshot {
   limit: number
   utilization: number
   lastUpdatedAt: number
+  /**
+   * Requests currently waiting in the bounded queue whose queued batch
+   * covers this scope (live snapshot only; absent in history rows). One
+   * waiting request counts once per scope it tracks, so queued values are
+   * NOT additive across rows — the request-level total is the envelope's
+   * queued field.
+   */
+  queued?: number
 }
 
 /**
@@ -170,12 +178,15 @@ export function sortByUtilization(
 /**
  * One sample of the frontend trend ring buffer. `t` is the snapshot's
  * generatedAt (unix millis), `inFlight` the unique-request KPI at that
- * instant, `rejections` the backend's monotonic 429 counter.
+ * instant, `rejections` the backend's monotonic 429 counter. `queued` is the
+ * bounded-queue depth at that instant (absent for pre-backlog history rows —
+ * treat as 0).
  */
 export interface ConcurrencyTrendPoint {
   t: number
   inFlight: number
   rejections: number
+  queued?: number
 }
 
 /** Buffer size: 100 samples × the 3s poll = 5 minutes of history. */
@@ -295,29 +306,33 @@ export interface ConcurrencyWindowKpi {
   avg: number
   rejected: number
   activeShare: number
+  peakQueued: number
 }
 
 export function deriveWindowKpi(
   points: ConcurrencyTrendPoint[]
 ): ConcurrencyWindowKpi {
   if (points.length === 0) {
-    return { peak: 0, avg: 0, rejected: 0, activeShare: 0 }
+    return { peak: 0, avg: 0, rejected: 0, activeShare: 0, peakQueued: 0 }
   }
   let peak = 0
   let sum = 0
   let active = 0
+  let peakQueued = 0
   for (const p of points) {
     peak = Math.max(peak, p.inFlight)
     sum += p.inFlight
     if (p.inFlight > 0) {
       active += 1
     }
+    peakQueued = Math.max(peakQueued, p.queued ?? 0)
   }
   return {
     peak,
     avg: sum / points.length,
     rejected: trendRejectionDelta(points),
     activeShare: active / points.length,
+    peakQueued,
   }
 }
 

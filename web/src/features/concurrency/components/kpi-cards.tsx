@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, Gauge, Layers, ShieldAlert } from 'lucide-react'
+import { Activity, Gauge, Hourglass, Layers, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Card, CardContent } from '@/components/ui/card'
@@ -39,6 +39,12 @@ interface KpiCardsProps {
   scopes: ConcurrencyScopeSnapshot[]
   loading?: boolean
   error?: boolean
+  /**
+   * Requests currently waiting in the bounded queue (live snapshot envelope
+   * total); only read by the live tiles — window mode derives its own
+   * peak-queued from the history points.
+   */
+  queued?: number
   /**
    * Non-null selects the historical-window tile set derived from these
    * points (peak / mean / rejected / active share); null keeps the live
@@ -104,6 +110,7 @@ export function KpiCards({
   scopes,
   loading,
   error,
+  queued,
   windowPoints,
   windowLoading,
 }: KpiCardsProps) {
@@ -155,6 +162,18 @@ export function KpiCards({
             description={t(
               'Share of sampled time with at least one request in flight.'
             )}
+            loading={windowLoading}
+          />
+          <GaugeMetric
+            icon={<Hourglass className='text-accent-2 size-4' />}
+            label={t('Peak queued')}
+            value={wk.peakQueued}
+            description={t('Peak queue depth observed in the selected window.')}
+            tone={
+              wk.peakQueued > 0
+                ? 'bg-warning/10 text-foreground rounded-md'
+                : undefined
+            }
             loading={windowLoading}
           />
         </CardContent>
@@ -215,6 +234,18 @@ export function KpiCards({
             </TooltipContent>
           </TooltipTrigger>
         </Tooltip>
+        <GaugeMetric
+          icon={<Hourglass className='text-accent-3 size-4' />}
+          label={t('Queued')}
+          value={queued ?? 0}
+          description={t('Requests currently waiting in the bounded queue.')}
+          tone={
+            (queued ?? 0) > 0
+              ? 'bg-warning/10 text-foreground rounded-md'
+              : undefined
+          }
+          loading={loading}
+        />
         <GaugeMetric
           icon={<ShieldAlert className='text-destructive size-4' />}
           label={t('Over-limit scopes')}
