@@ -57,12 +57,13 @@ func applyExplicitLogTextFilter(tx *gorm.DB, column string, value string) (*gorm
 	return tx.Where(column+" = ?", value), nil
 }
 
-// applyTokenNameFilter matches a token-name filter. The log row stores the
-// token name as a request-time snapshot, so after a rename the older rows
-// keep the old name: the filter matches the snapshot name OR — through
-// token_id — the token currently holding that name, which finds pre-rename
-// rows under the new name. The value is trimmed so a stray space does not
-// hide every row; a value left empty after trimming filters nothing.
+// applyTokenNameFilter fuzzy-matches a token-name filter: the trimmed value
+// is a contains-pattern (wildcards the user typed are escaped, not treated
+// as wildcards). The log row stores the token name as a request-time
+// snapshot, so after a rename the older rows keep the old name: the filter
+// matches the snapshot name OR — through token_id — every token whose
+// CURRENT name contains the value, which finds pre-rename rows under the
+// new name. A value left empty after trimming filters nothing.
 func applyTokenNameFilter(tx *gorm.DB, table string, tokenName string) *gorm.DB {
 	name := strings.TrimSpace(tokenName)
 	if name == "" {
@@ -72,10 +73,21 @@ func applyTokenNameFilter(tx *gorm.DB, table string, tokenName string) *gorm.DB 
 	if prefix != "" {
 		prefix += "."
 	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(name) + "%"
+		return tx.Where(
+			"("+prefix+"token_name LIKE ? OR "+prefix+"token_id IN (SELECT id FROM tokens WHERE name LIKE ?))",
+			pattern,
+			pattern,
+		)
+	}
+	// `!` is the ESCAPE character (portable across MySQL/PostgreSQL/SQLite),
+	// so the user's own % and _ stay literal inside the contains-pattern.
+	pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(name) + "%"
 	return tx.Where(
-		"("+prefix+"token_name = ? OR "+prefix+"token_id IN (SELECT id FROM tokens WHERE name = ?))",
-		name,
-		name,
+		"("+prefix+"token_name LIKE ? ESCAPE '!' OR "+prefix+"token_id IN (SELECT id FROM tokens WHERE name LIKE ? ESCAPE '!'))",
+		pattern,
+		pattern,
 	)
 }
 

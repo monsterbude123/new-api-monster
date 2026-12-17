@@ -100,3 +100,51 @@ func TestLogTokenNameFilterIsTheOnlyCondition(t *testing.T) {
 		})
 	}
 }
+
+// TestLogTokenNameFilterFuzzyContainsAndEscape pins the fuzzy semantics: a
+// plain substring finds rows without any wildcard typing, and a % inside the
+// search value stays a literal character (escaped) instead of widening the
+// match to every row.
+func TestLogTokenNameFilterFuzzyContainsAndEscape(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openLogStatTestDB(t, dialect)
+			require.NoError(t, db.AutoMigrate(&Token{}))
+			require.NoError(t, db.Unscoped().Where("id IN (?)", []int{721, 722}).Delete(&Token{}).Error)
+			t.Cleanup(func() {
+				require.NoError(t, db.Unscoped().Where("id IN (?)", []int{721, 722}).Delete(&Token{}).Error)
+			})
+
+			for _, token := range []Token{
+				{Id: 721, UserId: 1, Name: "融千度-张剑卿-测试", Key: "sk-fuzzy-a", Status: 1},
+				{Id: 722, UserId: 1, Name: "100%压测专用", Key: "sk-fuzzy-b", Status: 1},
+			} {
+				require.NoError(t, db.Create(&token).Error)
+			}
+			seedLogStatRows(t, db, []Log{
+				{Type: LogTypeConsume, UserId: 1, TokenId: 721, TokenName: "融千度-张剑卿-测试", Quota: 1, Other: `{}`},
+				{Type: LogTypeConsume, UserId: 1, TokenId: 722, TokenName: "100%压测专用", Quota: 2, Other: `{}`},
+				{Type: LogTypeConsume, UserId: 1, TokenId: 723, TokenName: "无关令牌", Quota: 99, Other: `{}`},
+			})
+
+			// A plain substring matches without typing any wildcard.
+			logs, total, err := GetAllLogs(LogFilter{Type: LogTypeConsume, TokenName: "融千度"}, 0, 10)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), total, "a plain substring must find the token containing it")
+			assert.Equal(t, 1, len(logs))
+
+			// A % inside the value is a literal percent sign, not a wildcard:
+			// it matches the 100% token only, never widens to every row.
+			logs, total, err = GetAllLogs(LogFilter{Type: LogTypeConsume, TokenName: "100%"}, 0, 10)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), total,
+				"a %% in the search value must stay literal instead of widening the match")
+			assert.Equal(t, "100%压测专用", logs[0].TokenName)
+
+			// The statistics bar runs the same fuzzy semantics.
+			stat, err := SumUsedQuota(LogTypeConsume, 0, 0, "", "", "融千度", 0, "")
+			require.NoError(t, err)
+			assert.Equal(t, 1, stat.Quota)
+		})
+	}
+}
