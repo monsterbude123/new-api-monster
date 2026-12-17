@@ -160,8 +160,11 @@ var channelRoutingRecompute sync.Mutex
 // GET /api/concurrency/routing-health behind AdminAuth+ConcurrencyRead, see
 // controller.GetChannelRoutingHealth). No json tags on purpose: the JSON keys
 // are the Go field names and the admin card mirrors that contract verbatim.
+// ChannelName is the display name resolved at the controller layer (empty
+// when the channel is gone); the store itself keeps only the id.
 type ChannelRoutingHealth struct {
 	ChannelID    int
+	ChannelName  string
 	Model        string
 	Samples      int
 	SuccessEWMA  float64

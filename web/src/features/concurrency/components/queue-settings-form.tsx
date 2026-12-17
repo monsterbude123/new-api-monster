@@ -1,3 +1,5 @@
+import { CircleHelp } from 'lucide-react'
+import type { UseFormReturn } from 'react-hook-form'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -18,8 +20,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
-import type { UseFormReturn } from 'react-hook-form'
-
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -31,6 +31,11 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { SettingsSwitchField } from '@/features/system-settings/components/settings-form-layout'
 import { safeNumberFieldProps } from '@/features/system-settings/utils/numeric-field'
 
@@ -67,18 +72,34 @@ export function QueueSettingsForm(props: QueueSettingsFormProps) {
         onSubmit={props.form.handleSubmit(props.onSubmit)}
         className='flex flex-col gap-4'
       >
-        <SettingsSwitchField
-          controlId='queue-enabled'
-          label={t('Enable queueing')}
-          description={t(
-            'When disabled, requests beyond the concurrency limit are rejected immediately with 429.'
-          )}
-          checked={props.form.watch('concurrency.queue_enabled')}
-          onCheckedChange={(checked) =>
-            props.form.setValue('concurrency.queue_enabled', checked)
-          }
-          disabled={props.busy}
-        />
+        {/* The off-behaviour explanation lives in the hover tooltip instead
+            of a permanent description line under the switch. */}
+        <div className='flex items-center justify-between gap-2'>
+          <SettingsSwitchField
+            controlId='queue-enabled'
+            label={t('Enable queueing')}
+            checked={props.form.watch('concurrency.queue_enabled')}
+            onCheckedChange={(checked) =>
+              props.form.setValue('concurrency.queue_enabled', checked)
+            }
+            disabled={props.busy}
+          />
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <CircleHelp
+                  aria-hidden='true'
+                  className='text-muted-foreground size-3.5 shrink-0 cursor-help'
+                />
+              }
+            />
+            <TooltipContent className='max-w-72'>
+              {t(
+                'When disabled, requests beyond the concurrency limit are rejected immediately with 429.'
+              )}
+            </TooltipContent>
+          </Tooltip>
+        </div>
 
         <div className='grid gap-4 sm:grid-cols-3'>
           <FormField

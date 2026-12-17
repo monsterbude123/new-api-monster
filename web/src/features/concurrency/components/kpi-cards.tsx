@@ -16,40 +16,90 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, Gauge, Layers, ShieldAlert } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
+import { Activity, Gauge, Layers, ShieldAlert } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 
-import { StatCard } from '@/features/dashboard/components/ui/stat-card';
+import { Card, CardContent } from '@/components/ui/card'
+import { Progress } from '@/components/ui/progress'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import { StatCard } from '@/features/dashboard/components/ui/stat-card'
+import { cn } from '@/lib/utils'
 
 import {
   deriveKpi,
   deriveWindowKpi,
   type ConcurrencyScopeSnapshot,
   type ConcurrencyTrendPoint,
-} from '../lib/concurrency-transform';
+} from '../lib/concurrency-transform'
 
 interface KpiCardsProps {
-  scopes: ConcurrencyScopeSnapshot[];
-  loading?: boolean;
-  error?: boolean;
+  scopes: ConcurrencyScopeSnapshot[]
+  loading?: boolean
+  error?: boolean
   /**
    * Non-null selects the historical-window tile set derived from these
    * points (peak / mean / rejected / active share); null keeps the live
    * tiles. Without this split the row keeps ticking on live snapshot values
    * underneath a static historical chart — two clocks on one card.
    */
-  windowPoints?: ConcurrencyTrendPoint[] | null;
+  windowPoints?: ConcurrencyTrendPoint[] | null
   /** Drives the skeleton while the history query is fetching. */
-  windowLoading?: boolean;
+  windowLoading?: boolean
 }
 
 /**
- * Renders the four KPI tiles the admin sees above the trend chart
- * (contract Y-3). Live mode shows the current scope-derived state; window
- * mode shows aggregates of the selected time window so every element on the
- * page describes the SAME data. Pure presentation; tone mapping is supplied
- * by callers through StatCard, which already supports destructive /
- * warning details.
+ * One hover-metric cell of the combined gauge: the label/value pair stays
+ * compact on the row and its long explanation lives in the tooltip, so the
+ * four KPI descriptions stop consuming a permanent display line each.
+ */
+function GaugeMetric(props: {
+  icon?: React.ReactNode
+  label: string
+  value: string | number
+  description: string
+  tone?: string
+  loading?: boolean
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            className={cn(
+              'hover:bg-muted/40 inline-flex cursor-help items-center gap-1.5 rounded-md px-1.5 py-0.5',
+              props.tone
+            )}
+          >
+            {props.icon}
+            <span className='text-muted-foreground text-xs whitespace-nowrap'>
+              {props.label}
+            </span>
+            <span className='text-foreground text-sm font-semibold tabular-nums'>
+              {props.loading ? '…' : props.value}
+            </span>
+          </span>
+        }
+      >
+        <TooltipContent className='max-w-72'>
+          <p className='text-foreground text-xs font-medium'>{props.label}</p>
+          <p className='text-muted-foreground text-xs'>{props.description}</p>
+        </TooltipContent>
+      </TooltipTrigger>
+    </Tooltip>
+  )
+}
+
+/**
+ * Renders the KPI strip the admin sees above the trend chart (contract
+ * Y-3). Live mode collapses the four tiles into ONE combined gauge — a
+ * utilisation bar plus compact hover-metric cells — so the row reads at a
+ * glance and the long explanations move into hover tooltips. Window mode
+ * keeps the four aggregate tiles (peak / mean / rejected / active share).
+ * Pure presentation.
  */
 export function KpiCards({
   scopes,
@@ -58,12 +108,12 @@ export function KpiCards({
   windowPoints,
   windowLoading,
 }: KpiCardsProps) {
-  const { t } = useTranslation();
+  const { t } = useTranslation()
 
   if (windowPoints) {
-    const wk = deriveWindowKpi(windowPoints);
+    const wk = deriveWindowKpi(windowPoints)
     return (
-      <div className='grid shrink-0 grid-cols-1 gap-3 [&>*]:h-full sm:grid-cols-2 lg:grid-cols-4'>
+      <div className='grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 [&>*]:h-full'>
         <StatCard
           title={t('Peak in-flight')}
           value={wk.peak}
@@ -77,7 +127,7 @@ export function KpiCards({
           title={t('Average in-flight')}
           value={wk.avg.toFixed(1)}
           description={t(
-            'Average in-flight requests across the selected window.',
+            'Average in-flight requests across the selected window.'
           )}
           icon={Layers}
           tone='accent-2'
@@ -88,7 +138,7 @@ export function KpiCards({
           title={t('Rejected in window')}
           value={wk.rejected}
           description={t(
-            'Concurrency 429 responses observed in the trend window.',
+            'Concurrency 429 responses observed in the trend window.'
           )}
           icon={ShieldAlert}
           tone='accent-3'
@@ -99,7 +149,7 @@ export function KpiCards({
           title={t('Active share')}
           value={`${Math.round(wk.activeShare * 100)}%`}
           description={t(
-            'Share of sampled time with at least one request in flight.',
+            'Share of sampled time with at least one request in flight.'
           )}
           icon={Gauge}
           tone='accent-3'
@@ -107,62 +157,82 @@ export function KpiCards({
           error={false}
         />
       </div>
-    );
+    )
   }
 
-  const kpi = deriveKpi(scopes);
+  const kpi = deriveKpi(scopes)
+  const utilisationPct = Math.round(kpi.avgUtilization * 100)
 
   return (
-    // shrink-0: the tile row keeps its height inside the page's one
-    // elastic scroll region, so a refresh can never collapse it; every
-    // StatCard gets h-full via [&>*] so the four tiles share one row
-    // height, and the description clamps to a single line with the full
-    // text preserved in its title (no layout shift on refresh).
-    <div className='grid shrink-0 grid-cols-1 gap-3 [&>*]:h-full sm:grid-cols-2 lg:grid-cols-4'>
-      <StatCard
-        title={t('Total in-flight requests')}
-        value={kpi.totalCurrent}
-        description={t(
-          'Unique in-flight requests across every active user bucket.',
-        )}
-        icon={Activity}
-        tone='accent-1'
-        loading={loading}
-        error={error}
-      />
-      <StatCard
-        title={t('Configured concurrency caps')}
-        value={kpi.totalLimit}
-        description={t(
-          'Sum of explicit per-key / per-user caps (unlimited scopes excluded).',
-        )}
-        icon={Layers}
-        tone='accent-2'
-        loading={loading}
-        error={error}
-      />
-      <StatCard
-        title={t('Average utilisation')}
-        value={`${Math.round(kpi.avgUtilization * 100)}%`}
-        description={t(
-          'Mean of capped-bucket utilisation. 0% means no caps are currently in use.',
-        )}
-        icon={Gauge}
-        tone='accent-3'
-        loading={loading}
-        error={error}
-      />
-      <StatCard
-        title={t('Over-limit scopes')}
-        value={kpi.overLimitScopes}
-        description={t(
-          'Number of per-key / per-user buckets currently exceeding their configured cap.',
-        )}
-        icon={ShieldAlert}
-        tone='accent-3'
-        loading={loading}
-        error={error}
-      />
-    </div>
-  );
+    <Card className='shrink-0'>
+      <CardContent className='flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3'>
+        <GaugeMetric
+          icon={<Activity className='text-accent-1 size-4' />}
+          label={t('Total in-flight requests')}
+          value={kpi.totalCurrent}
+          description={t(
+            'Unique in-flight requests across every active user bucket.'
+          )}
+          loading={loading}
+        />
+        <GaugeMetric
+          icon={<Layers className='text-accent-2 size-4' />}
+          label={t('Configured concurrency caps')}
+          value={kpi.totalLimit}
+          description={t(
+            'Sum of explicit per-key / per-user caps (unlimited scopes excluded).'
+          )}
+          loading={loading}
+        />
+        {/* The gauge itself: capped-bucket mean utilisation, its tooltip
+            carrying the metric definition. */}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span className='hover:bg-muted/40 inline-flex min-w-52 flex-1 cursor-help items-center gap-2 rounded-md px-1.5 py-0.5'>
+                <Progress
+                  value={utilisationPct}
+                  aria-label={`${utilisationPct}%`}
+                  className='h-2 min-w-28 flex-1'
+                />
+                <span className='text-foreground text-sm font-semibold tabular-nums'>
+                  {loading ? '…' : `${utilisationPct}%`}
+                </span>
+              </span>
+            }
+          >
+            <TooltipContent className='max-w-72'>
+              <p className='text-foreground text-xs font-medium'>
+                {t('Average utilisation')}
+              </p>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Mean of capped-bucket utilisation. 0% means no caps are currently in use.'
+                )}
+              </p>
+            </TooltipContent>
+          </TooltipTrigger>
+        </Tooltip>
+        <GaugeMetric
+          icon={<ShieldAlert className='text-destructive size-4' />}
+          label={t('Over-limit scopes')}
+          value={kpi.overLimitScopes}
+          description={t(
+            'Number of per-key / per-user buckets currently exceeding their configured cap.'
+          )}
+          tone={
+            kpi.overLimitScopes > 0
+              ? 'bg-destructive/10 text-destructive rounded-md'
+              : undefined
+          }
+          loading={loading}
+        />
+        {error ? (
+          <span className='text-destructive text-xs'>
+            {t('Failed to load')}
+          </span>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
 }

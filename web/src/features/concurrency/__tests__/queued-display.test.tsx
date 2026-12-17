@@ -99,7 +99,7 @@ describe('one-screen layout contract (spec §1/§2)', () => {
 
     const root = container.firstElementChild as HTMLElement
     const region = [...root.children].find((el) =>
-      el.classList.contains('flex-1'),
+      el.classList.contains('flex-1')
     )
     expect(region).toBeDefined()
     // Below lg the region scrolls internally; at lg+ it stops scrolling and
@@ -114,8 +114,13 @@ describe('one-screen layout contract (spec §1/§2)', () => {
   test('card bodies scroll inside their cell instead of the page', () => {
     renderPage()
 
-    // First card body in DOM order = the queue settings form.
-    const body = document.querySelector('[data-slot=card-content]')
+    // The queue settings card body is the scroll area (the KPI gauge card
+    // that precedes it is a fixed one-line strip, not a scroller).
+    const queueCard = [...document.querySelectorAll('[data-slot=card]')].find(
+      (el) => el.textContent?.includes('Bounded wait queue')
+    )
+    expect(queueCard).not.toBeUndefined()
+    const body = queueCard?.querySelector('[data-slot=card-content]')
     expect(body).not.toBeNull()
     expect(body).toHaveClass('min-h-0', 'overflow-y-auto')
   })

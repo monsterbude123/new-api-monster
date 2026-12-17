@@ -17,19 +17,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { CircleHelp } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import {
   getOptionValue,
   useSystemOptions,
@@ -153,12 +153,26 @@ export function QueueSettingsCard() {
     // the body scrolls on its own when the cell is shorter than the form.
     <Card className='h-full min-h-0'>
       <CardHeader>
-        <CardTitle>{t('Bounded wait queue')}</CardTitle>
-        <CardDescription>
-          {t(
-            'When a concurrency bucket is full, requests wait in a bounded queue instead of failing immediately. Queue depth = min(depth ratio × concurrency limit, depth cap). A request that waits longer than the max wait, or finds the queue full, receives a 429 response.'
-          )}
-        </CardDescription>
+        {/* The long mechanics explanation lives in the title's hover tooltip
+            instead of a permanent description line. */}
+        <CardTitle className='flex items-center gap-1.5'>
+          {t('Bounded wait queue')}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <CircleHelp
+                  aria-hidden='true'
+                  className='text-muted-foreground size-3.5 cursor-help'
+                />
+              }
+            />
+            <TooltipContent className='max-w-80'>
+              {t(
+                'When a concurrency bucket is full, requests wait in a bounded queue instead of failing immediately. Queue depth = min(depth ratio × concurrency limit, depth cap). A request that waits longer than the max wait, or finds the queue full, receives a 429 response.'
+              )}
+            </TooltipContent>
+          </Tooltip>
+        </CardTitle>
       </CardHeader>
       <CardContent className='min-h-0 flex-1 overflow-y-auto'>
         <QueueSettingsForm form={form} busy={busy} onSubmit={onSubmit} />

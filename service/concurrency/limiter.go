@@ -102,6 +102,10 @@ type ScopeSnapshot struct {
 	Limit       int      `json:"limit"`
 	Utilization float64  `json:"utilization"`
 	LastUpdated int64    `json:"lastUpdatedAt"`
+	// SubjectName is the display name of the subject, resolved at the
+	// controller layer after the limiter snapshot (token name / username /
+	// channel name); empty when the subject row is gone or unresolved.
+	SubjectName string `json:"subjectName"`
 }
 
 // ScopeLimit pairs a scope bucket with the per-request cap that governs it.

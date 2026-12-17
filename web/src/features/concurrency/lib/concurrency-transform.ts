@@ -17,19 +17,21 @@ License, or (at your option) any later version.
 // rejections mirrors controller/concurrency.go SnapshotResponse, and
 // DegradedStatus below mirrors the same envelope's degraded object.
 
-import { formatDateTimeStr, formatPercent } from '@/lib/format';
+import { formatDateTimeStr, formatPercent } from '@/lib/format'
 
-export type ConcurrencyKind = 'key' | 'user' | 'channel';
+export type ConcurrencyKind = 'key' | 'user' | 'channel'
 
 export interface ConcurrencyScopeSnapshot {
-  scope: string;
-  kind: ConcurrencyKind;
-  subjectId: number;
-  model: string;
-  current: number;
-  limit: number;
-  utilization: number;
-  lastUpdatedAt: number;
+  scope: string
+  kind: ConcurrencyKind
+  subjectId: number
+  /** Display name resolved by the backend (token name / username / channel name). */
+  subjectName?: string
+  model: string
+  current: number
+  limit: number
+  utilization: number
+  lastUpdatedAt: number
 }
 
 /**
@@ -42,38 +44,38 @@ export interface ConcurrencyScopeSnapshot {
  *   - consecutiveFailures — failures since the last recovery (0 when healthy)
  */
 export interface ConcurrencyDegradedStatus {
-  active: boolean;
-  lastDegradedAt: number;
-  consecutiveFailures: number;
+  active: boolean
+  lastDegradedAt: number
+  consecutiveFailures: number
 }
 
 export interface ConcurrencySnapshot {
-  scopes: ConcurrencyScopeSnapshot[];
-  generatedAt: number;
+  scopes: ConcurrencyScopeSnapshot[]
+  generatedAt: number
   /** Monotonic client-visible concurrency-429 count since process start. */
-  rejections: number;
+  rejections: number
   /**
    * Requests currently waiting in the bounded queue (contract Y-3 queue
    * settings). Optional so an older backend without the queue feature still
    * renders — the page hides the chip when the field is absent.
    */
-  queued?: number;
-  degraded: ConcurrencyDegradedStatus;
+  queued?: number
+  degraded: ConcurrencyDegradedStatus
 }
 
 /** Health-tone for the visualization page (Y-5). */
-export type ConcurrencyTone = 'healthy' | 'warning' | 'destructive';
+export type ConcurrencyTone = 'healthy' | 'warning' | 'destructive'
 
 export interface ConcurrencyKpi {
-  totalCurrent: number;
-  totalLimit: number;
-  avgUtilization: number;
-  cappedScopes: number;
-  overLimitScopes: number;
+  totalCurrent: number
+  totalLimit: number
+  avgUtilization: number
+  cappedScopes: number
+  overLimitScopes: number
 }
 
 function isCapped(limit: number): boolean {
-  return limit > 0;
+  return limit > 0
 }
 
 export function deriveKpi(scopes: ConcurrencyScopeSnapshot[]): ConcurrencyKpi {
@@ -84,7 +86,7 @@ export function deriveKpi(scopes: ConcurrencyScopeSnapshot[]): ConcurrencyKpi {
       avgUtilization: 0,
       cappedScopes: 0,
       overLimitScopes: 0,
-    };
+    }
   }
 
   // "Total in-flight requests" is a count of REQUESTS, not of buckets: the
@@ -94,41 +96,41 @@ export function deriveKpi(scopes: ConcurrencyScopeSnapshot[]): ConcurrencyKpi {
   // it), so summing only the user rows yields the true unique in-flight
   // count — summing every row would multiply the same request by its axis
   // count (the pre-fix page showed 15 for 5 real requests).
-  let totalCurrent = 0;
-  let totalLimit = 0;
-  let cappedScopes = 0;
-  let overLimitScopes = 0;
+  let totalCurrent = 0
+  let totalLimit = 0
+  let cappedScopes = 0
+  let overLimitScopes = 0
   // Average across the capped set only — unlimited scopes (limit=0) would
   // dilute the signal with 0/0 utilization values. Cap aggregates stay on
   // the key/user axes to match the KPI labels ("per-key / per-user caps");
   // channel buckets surface through the scope table instead.
-  let cappedUtilSum = 0;
+  let cappedUtilSum = 0
 
   for (const s of scopes) {
     if (s.kind === 'user') {
-      totalCurrent += s.current;
+      totalCurrent += s.current
     }
     if (s.kind === 'channel') {
-      continue;
+      continue
     }
     if (isCapped(s.limit)) {
-      cappedScopes += 1;
-      totalLimit += s.limit;
-      cappedUtilSum += s.utilization;
+      cappedScopes += 1
+      totalLimit += s.limit
+      cappedUtilSum += s.utilization
       if (s.current > s.limit) {
-        overLimitScopes += 1;
+        overLimitScopes += 1
       }
     }
   }
 
-  const avgUtilization = cappedScopes === 0 ? 0 : cappedUtilSum / cappedScopes;
+  const avgUtilization = cappedScopes === 0 ? 0 : cappedUtilSum / cappedScopes
   return {
     totalCurrent,
     totalLimit,
     avgUtilization,
     cappedScopes,
     overLimitScopes,
-  };
+  }
 }
 
 /**
@@ -144,25 +146,25 @@ export function deriveKpi(scopes: ConcurrencyScopeSnapshot[]): ConcurrencyKpi {
  */
 export function utilizationTone(
   utilization: number,
-  limit: number = Number.POSITIVE_INFINITY,
+  limit: number = Number.POSITIVE_INFINITY
 ): ConcurrencyTone {
   if (limit <= 0) {
-    return 'healthy';
+    return 'healthy'
   }
   if (utilization > 1) {
-    return 'destructive';
+    return 'destructive'
   }
   if (utilization >= 0.9) {
-    return 'warning';
+    return 'warning'
   }
-  return 'healthy';
+  return 'healthy'
 }
 
 /** Sort scopes by descending utilization so the hottest buckets bubble up. */
 export function sortByUtilization(
-  scopes: ConcurrencyScopeSnapshot[],
+  scopes: ConcurrencyScopeSnapshot[]
 ): ConcurrencyScopeSnapshot[] {
-  return [...scopes].sort((a, b) => b.utilization - a.utilization);
+  return [...scopes].sort((a, b) => b.utilization - a.utilization)
 }
 
 /**
@@ -171,13 +173,13 @@ export function sortByUtilization(
  * instant, `rejections` the backend's monotonic 429 counter.
  */
 export interface ConcurrencyTrendPoint {
-  t: number;
-  inFlight: number;
-  rejections: number;
+  t: number
+  inFlight: number
+  rejections: number
 }
 
 /** Buffer size: 100 samples × the 3s poll = 5 minutes of history. */
-export const TREND_WINDOW_POINTS = 100;
+export const TREND_WINDOW_POINTS = 100
 
 /**
  * Appends a snapshot to the trend buffer, dropping the oldest point once the
@@ -189,17 +191,17 @@ export const TREND_WINDOW_POINTS = 100;
  */
 export function pushTrendPoint(
   buffer: ConcurrencyTrendPoint[],
-  point: ConcurrencyTrendPoint,
+  point: ConcurrencyTrendPoint
 ): ConcurrencyTrendPoint[] {
-  const last = buffer.at(-1);
+  const last = buffer.at(-1)
   if (last && last.t >= point.t) {
-    return buffer;
+    return buffer
   }
-  const next = [...buffer, point];
+  const next = [...buffer, point]
   if (next.length > TREND_WINDOW_POINTS) {
-    return next.slice(next.length - TREND_WINDOW_POINTS);
+    return next.slice(next.length - TREND_WINDOW_POINTS)
   }
-  return next;
+  return next
 }
 
 /**
@@ -211,20 +213,18 @@ export function pushTrendPoint(
  * and ignore the reset. For an uninterrupted monotonic series this equals
  * last-first. Fewer than two samples cannot form a delta yet.
  */
-export function trendRejectionDelta(
-  buffer: ConcurrencyTrendPoint[],
-): number {
+export function trendRejectionDelta(buffer: ConcurrencyTrendPoint[]): number {
   if (buffer.length < 2) {
-    return 0;
+    return 0
   }
-  let total = 0;
+  let total = 0
   for (let i = 1; i < buffer.length; i++) {
-    const step = buffer[i].rejections - buffer[i - 1].rejections;
+    const step = buffer[i].rejections - buffer[i - 1].rejections
     if (step > 0) {
-      total += step;
+      total += step
     }
   }
-  return total;
+  return total
 }
 /**
  * Trend-chart time-window modes: `live` streams the rolling in-memory
@@ -238,11 +238,11 @@ export type HistoryWindowMode =
   | '24h'
   | '3d'
   | '7d'
-  | 'custom';
+  | 'custom'
 
 export interface HistoryRange {
-  start: number;
-  end: number;
+  start: number
+  end: number
 }
 
 const PRESET_WINDOW_MS: Partial<Record<HistoryWindowMode, number>> = {
@@ -251,7 +251,7 @@ const PRESET_WINDOW_MS: Partial<Record<HistoryWindowMode, number>> = {
   '24h': 24 * 60 * 60 * 1000,
   '3d': 3 * 24 * 60 * 60 * 1000,
   '7d': 7 * 24 * 60 * 60 * 1000,
-};
+}
 
 /**
  * Resolves a window mode to the [start, end] millis the history endpoint
@@ -263,22 +263,22 @@ const PRESET_WINDOW_MS: Partial<Record<HistoryWindowMode, number>> = {
 export function resolveHistoryRange(
   mode: HistoryWindowMode,
   custom: { start?: Date | number; end?: Date | number },
-  now: number,
+  now: number
 ): HistoryRange | null {
   if (mode === 'live') {
-    return null;
+    return null
   }
   if (mode === 'custom') {
     const start =
-      custom.start instanceof Date ? custom.start.getTime() : custom.start;
-    const end = custom.end instanceof Date ? custom.end.getTime() : custom.end;
+      custom.start instanceof Date ? custom.start.getTime() : custom.start
+    const end = custom.end instanceof Date ? custom.end.getTime() : custom.end
     if (!start || !end) {
-      return null;
+      return null
     }
-    return start <= end ? { start, end } : { start: end, end: start };
+    return start <= end ? { start, end } : { start: end, end: start }
   }
-  const span = PRESET_WINDOW_MS[mode];
-  return span ? { start: now - span, end: now } : null;
+  const span = PRESET_WINDOW_MS[mode]
+  return span ? { start: now - span, end: now } : null
 }
 
 /**
@@ -291,26 +291,26 @@ export function resolveHistoryRange(
  * sampled time with at least one request in flight.
  */
 export interface ConcurrencyWindowKpi {
-  peak: number;
-  avg: number;
-  rejected: number;
-  activeShare: number;
+  peak: number
+  avg: number
+  rejected: number
+  activeShare: number
 }
 
 export function deriveWindowKpi(
-  points: ConcurrencyTrendPoint[],
+  points: ConcurrencyTrendPoint[]
 ): ConcurrencyWindowKpi {
   if (points.length === 0) {
-    return { peak: 0, avg: 0, rejected: 0, activeShare: 0 };
+    return { peak: 0, avg: 0, rejected: 0, activeShare: 0 }
   }
-  let peak = 0;
-  let sum = 0;
-  let active = 0;
+  let peak = 0
+  let sum = 0
+  let active = 0
   for (const p of points) {
-    peak = Math.max(peak, p.inFlight);
-    sum += p.inFlight;
+    peak = Math.max(peak, p.inFlight)
+    sum += p.inFlight
     if (p.inFlight > 0) {
-      active += 1;
+      active += 1
     }
   }
   return {
@@ -318,7 +318,7 @@ export function deriveWindowKpi(
     avg: sum / points.length,
     rejected: trendRejectionDelta(points),
     activeShare: active / points.length,
-  };
+  }
 }
 
 /**
@@ -335,21 +335,23 @@ export function deriveWindowKpi(
  *   - LastSampleAt — RFC3339 timestamp with offset
  */
 export interface ChannelRoutingHealthRow {
-  ChannelID: number;
-  Model: string;
-  Samples: number;
-  SuccessEWMA: number;
-  LatencyEWMA: number;
-  Multiplier: number;
-  LastSampleAt: string;
+  ChannelID: number
+  /** Display channel name resolved by the backend; empty when the channel is gone. */
+  ChannelName?: string
+  Model: string
+  Samples: number
+  SuccessEWMA: number
+  LatencyEWMA: number
+  Multiplier: number
+  LastSampleAt: string
 }
 
 /** Pre-formatted display strings for one routing-health table row. */
 export interface ChannelRoutingHealthDisplay {
-  successRate: string;
-  latencyMs: string;
-  multiplier: string;
-  lastSampleAt: string;
+  successRate: string
+  latencyMs: string
+  multiplier: string
+  lastSampleAt: string
 }
 
 /**
@@ -360,19 +362,19 @@ export interface ChannelRoutingHealthDisplay {
  * "Invalid Date" in the table.
  */
 export function formatRoutingHealthRow(
-  row: ChannelRoutingHealthRow,
+  row: ChannelRoutingHealthRow
 ): ChannelRoutingHealthDisplay {
-  const when = new Date(row.LastSampleAt);
+  const when = new Date(row.LastSampleAt)
   return {
     successRate: formatPercent(row.SuccessEWMA * 100),
     latencyMs: String(Math.round(row.LatencyEWMA)),
     multiplier: row.Multiplier.toFixed(2),
     lastSampleAt: Number.isNaN(when.getTime()) ? '-' : formatDateTimeStr(when),
-  };
+  }
 }
 
 /** Verdict band tone: success = all clear, warning = watch, destructive = act. */
-export type ConcurrencyVerdictTone = 'success' | 'warning' | 'destructive';
+export type ConcurrencyVerdictTone = 'success' | 'warning' | 'destructive'
 
 /**
  * Verdict band derivation (one-screen spec §3). The tone ladder answers
@@ -389,43 +391,43 @@ export type ConcurrencyVerdictTone = 'success' | 'warning' | 'destructive';
  * call per poll, no extra request.
  */
 export interface ConcurrencyVerdict {
-  tone: ConcurrencyVerdictTone;
-  titleKey: string;
-  overLimit: number;
-  rejected: number;
-  queued: number;
-  degraded: boolean;
+  tone: ConcurrencyVerdictTone
+  titleKey: string
+  overLimit: number
+  rejected: number
+  queued: number
+  degraded: boolean
 }
 
 export interface VerdictInput {
-  scopes: ConcurrencyScopeSnapshot[];
+  scopes: ConcurrencyScopeSnapshot[]
   /** Concurrency 429s observed inside the displayed trend window. */
-  rejected: number;
+  rejected: number
   /** Requests currently waiting in the bounded queue (live snapshot). */
-  queued: number;
-  degraded?: ConcurrencyDegradedStatus;
+  queued: number
+  degraded?: ConcurrencyDegradedStatus
 }
 
 export function deriveVerdict(input: VerdictInput): ConcurrencyVerdict {
-  const overLimit = deriveKpi(input.scopes).overLimitScopes;
-  const rejected = input.rejected;
-  const queued = input.queued;
-  const degraded = Boolean(input.degraded?.active);
+  const overLimit = deriveKpi(input.scopes).overLimitScopes
+  const rejected = input.rejected
+  const queued = input.queued
+  const degraded = Boolean(input.degraded?.active)
 
-  let tone: ConcurrencyVerdictTone = 'success';
-  let titleKey = 'All buckets within caps';
+  let tone: ConcurrencyVerdictTone = 'success'
+  let titleKey = 'All buckets within caps'
   if (overLimit > 0) {
-    tone = 'destructive';
-    titleKey = 'Action needed — {{n}} buckets over cap';
+    tone = 'destructive'
+    titleKey = 'Action needed — {{n}} buckets over cap'
   } else if (degraded) {
-    tone = 'warning';
-    titleKey = 'Backend degraded';
+    tone = 'warning'
+    titleKey = 'Backend degraded'
   } else if (rejected > 0) {
-    tone = 'warning';
-    titleKey = 'Rejections observed in this window';
+    tone = 'warning'
+    titleKey = 'Rejections observed in this window'
   } else if (queued > 0) {
-    tone = 'warning';
-    titleKey = 'Requests waiting in the bounded queue';
+    tone = 'warning'
+    titleKey = 'Requests waiting in the bounded queue'
   }
-  return { tone, titleKey, overLimit, rejected, queued, degraded };
+  return { tone, titleKey, overLimit, rejected, queued, degraded }
 }

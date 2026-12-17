@@ -7,6 +7,7 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 
+import { CircleHelp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -19,6 +20,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 import { useChannelRoutingHealth } from '../hooks/use-channel-routing-health'
@@ -30,10 +36,7 @@ const COLUMN_COUNT = 7
 // penalised <1 amber — the displayed number itself is unchanged. Chip text
 // stays foreground-on-tint: the small semantic tokens miss WCAG AA 4.5:1
 // on their own /10 tint at 12px in the light theme; the tint carries tone.
-const MULTIPLIER_CHIP: Record<
-  'boosted' | 'inactive' | 'penalised',
-  string
-> = {
+const MULTIPLIER_CHIP: Record<'boosted' | 'inactive' | 'penalised', string> = {
   boosted: 'border-success/40 bg-success/10 text-foreground',
   inactive: 'border-border bg-muted text-muted-foreground',
   penalised: 'border-warning/40 bg-warning/10 text-foreground',
@@ -67,10 +70,10 @@ export function RoutingHealthCard() {
       <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2 space-y-0'>
         <div className='flex flex-wrap items-center gap-2'>
           <CardTitle>{t('Channel load (EWMA routing)')}</CardTitle>
-          <Badge variant='outline' className='gap-1.5 text-muted-foreground'>
+          <Badge variant='outline' className='text-muted-foreground gap-1.5'>
             <span
               aria-hidden='true'
-              className='live-dot size-1.5 shrink-0 rounded-full bg-success text-success'
+              className='live-dot bg-success text-success size-1.5 shrink-0 rounded-full'
             />
             {t('Live · 3s poll')}
           </Badge>
@@ -83,7 +86,29 @@ export function RoutingHealthCard() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t('Channel')}</TableHead>
+                <TableHead>
+                  <span className='flex items-center gap-1'>
+                    {t('Channel')}
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <CircleHelp
+                            role='img'
+                            aria-label={t(
+                              'Multiplier: 1.0 = inactive (channel has no slot with concurrency_limit>0, or under 10 samples while warming up); >1 boosted, <1 penalised, range [0.2, 5.0].'
+                            )}
+                            className='text-muted-foreground size-3 cursor-help'
+                          />
+                        }
+                      />
+                      <TooltipContent className='max-w-80'>
+                        {t(
+                          'Multiplier: 1.0 = inactive (channel has no slot with concurrency_limit>0, or under 10 samples while warming up); >1 boosted, <1 penalised, range [0.2, 5.0].'
+                        )}
+                      </TooltipContent>
+                    </Tooltip>
+                  </span>
+                </TableHead>
                 <TableHead>{t('Model')}</TableHead>
                 <TableHead className='text-right'>{t('Samples')}</TableHead>
                 <TableHead className='text-right'>
@@ -118,7 +143,32 @@ export function RoutingHealthCard() {
                   return (
                     <TableRow key={`${row.ChannelID}:${row.Model}`}>
                       <TableCell>
-                        {t('Channel #{{id}}', { id: row.ChannelID })}
+                        {/* Long channel names truncate inside the fixed
+                            column and keep the full name in the tooltip. */}
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <span className='flex max-w-44 items-center gap-1.5'>
+                                <span className='truncate'>
+                                  {row.ChannelName ||
+                                    t('Channel #{{id}}', {
+                                      id: row.ChannelID,
+                                    })}
+                                </span>
+                                {row.ChannelName && (
+                                  <span className='text-muted-foreground/70 shrink-0 font-mono text-[10px]'>
+                                    #{row.ChannelID}
+                                  </span>
+                                )}
+                              </span>
+                            }
+                          >
+                            <TooltipContent className='max-w-72 break-all'>
+                              {row.ChannelName ||
+                                t('Channel #{{id}}', { id: row.ChannelID })}
+                            </TooltipContent>
+                          </TooltipTrigger>
+                        </Tooltip>
                       </TableCell>
                       <TableCell>
                         <span className='font-mono text-xs'>{row.Model}</span>
@@ -152,11 +202,6 @@ export function RoutingHealthCard() {
             </TableBody>
           </Table>
         </div>
-        <p className='text-muted-foreground mt-2 shrink-0 text-xs'>
-          {t(
-            'Multiplier: 1.0 = inactive (channel has no slot with concurrency_limit>0, or under 10 samples while warming up); >1 boosted, <1 penalised, range [0.2, 5.0].'
-          )}
-        </p>
       </CardContent>
     </Card>
   )

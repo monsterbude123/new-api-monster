@@ -94,7 +94,28 @@ describe('RoutingHealthCard', () => {
     // Header + one row per (channel, model) pair.
     expect(screen.getAllByRole('row')).toHaveLength(3)
     expect(screen.getAllByText(LOCAL_TIME)).toHaveLength(2)
-    expect(screen.getByText(MULTIPLIER_NOTE)).toBeInTheDocument()
+    // The multiplier footnote is hover-only: its permanent line is gone and
+    // the rules live behind the column-header help trigger instead.
+    expect(screen.queryByText(MULTIPLIER_NOTE)).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('img', { name: MULTIPLIER_NOTE })
+    ).toBeInTheDocument()
+  })
+
+  test('shows the resolved channel display name with the id beside it', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: [{ ...ROWS[0], ChannelName: '天翼云maas-付费api-newmodelname' }],
+      },
+    })
+    renderCard()
+
+    const cell = await screen.findByRole('cell', {
+      name: /天翼云maas-付费api-newmodelname/,
+    })
+    expect(cell).toBeInTheDocument()
+    expect(screen.queryByText('Channel #3')).not.toBeInTheDocument()
   })
 
   test('surfaces the failure state when the endpoint rejects', async () => {

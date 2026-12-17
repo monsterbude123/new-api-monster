@@ -68,7 +68,33 @@ func GetChannelRoutingHealth(c *gin.Context) {
 	if !requireConcurrencyRead(c, userID, role) {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": model.SnapshotChannelRoutingHealth()})
+	rows := model.SnapshotChannelRoutingHealth()
+	// Resolve the display channel name per row so the admin card renders
+	// "渠道名称" instead of a bare id; gone channels keep an empty name and
+	// the card falls back to its "#id" label.
+	if len(rows) > 0 && model.DB != nil {
+		channelIDs := make([]int, 0, len(rows))
+		for _, row := range rows {
+			if !slices.Contains(channelIDs, row.ChannelID) {
+				channelIDs = append(channelIDs, row.ChannelID)
+			}
+		}
+		var channels []model.Channel
+		if err := model.DB.Model(&model.Channel{}).
+			Select("id, name").
+			Where("id IN ?", channelIDs).
+			Find(&channels).Error; err != nil {
+			common.SysLog("concurrency routing health: loading channel names failed: " + err.Error())
+		}
+		namesByID := make(map[int]string, len(channels))
+		for _, channel := range channels {
+			namesByID[channel.Id] = channel.Name
+		}
+		for i := range rows {
+			rows[i].ChannelName = namesByID[rows[i].ChannelID]
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
 }
 
 // SnapshotResponse is the JSON envelope returned by GET /api/concurrency/snapshot.
@@ -244,7 +270,7 @@ func enrichSnapshotLimits(snap []concurrency.ScopeSnapshot) {
 	if len(keyIDs) > 0 {
 		var tokens []model.Token
 		if err := model.DB.Model(&model.Token{}).
-			Select("id, concurrency_limit, concurrency_limit_by_model").
+			Select("id, name, concurrency_limit, concurrency_limit_by_model").
 			Where("id IN ?", keyIDs).
 			Find(&tokens).Error; err != nil {
 			common.SysLog("concurrency snapshot: loading token caps failed: " + err.Error())
@@ -258,7 +284,7 @@ func enrichSnapshotLimits(snap []concurrency.ScopeSnapshot) {
 	if len(userIDs) > 0 {
 		var users []model.User
 		if err := model.DB.Model(&model.User{}).
-			Select("id, concurrency_limit").
+			Select("id, username, concurrency_limit").
 			Where("id IN ?", userIDs).
 			Find(&users).Error; err != nil {
 			common.SysLog("concurrency snapshot: loading user caps failed: " + err.Error())
@@ -272,7 +298,7 @@ func enrichSnapshotLimits(snap []concurrency.ScopeSnapshot) {
 	if len(channelIDs) > 0 {
 		var channels []model.Channel
 		if err := model.DB.Model(&model.Channel{}).
-			Select("id, concurrency_limit").
+			Select("id, name, concurrency_limit").
 			Where("id IN ?", channelIDs).
 			Find(&channels).Error; err != nil {
 			common.SysLog("concurrency snapshot: loading channel caps failed: " + err.Error())
@@ -311,6 +337,16 @@ func enrichSnapshotLimits(snap []concurrency.ScopeSnapshot) {
 			row.Utilization = float64(row.Current) / float64(limit)
 		} else {
 			row.Utilization = 0
+		}
+		// Display name for the admin page's subject column; the #id fallback
+		// is rendered client-side when the row is gone or unresolved.
+		switch row.Kind {
+		case "channel":
+			row.SubjectName = channelsByID[row.SubjectID].Name
+		case "user":
+			row.SubjectName = usersByID[row.SubjectID].Username
+		default:
+			row.SubjectName = tokensByID[row.SubjectID].Name
 		}
 	}
 }
