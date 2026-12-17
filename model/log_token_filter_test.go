@@ -68,3 +68,35 @@ func TestLogTokenNameFilterFindsRenamedTokenRows(t *testing.T) {
 		})
 	}
 }
+
+// TestLogTokenNameFilterIsTheOnlyCondition pins the gorm root-handle trap:
+// with type=0 (LogTypeUnknown, the UI's "all types") and no other filter, the
+// token condition is the FIRST Where on the raw LOG_DB handle. gorm clones
+// the handle on that call — dropping the returned instance silently dropped
+// the whole condition, and the list returned every row unfiltered.
+func TestLogTokenNameFilterIsTheOnlyCondition(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openLogStatTestDB(t, dialect)
+			require.NoError(t, db.AutoMigrate(&Token{}))
+			require.NoError(t, db.Unscoped().Where("id = ?", 711).Delete(&Token{}).Error)
+			t.Cleanup(func() {
+				require.NoError(t, db.Unscoped().Where("id = ?", 711).Delete(&Token{}).Error)
+			})
+
+			token := Token{Id: 711, UserId: 1, Name: "solo-name", Key: "sk-solo-filter", Status: 1}
+			require.NoError(t, db.Create(&token).Error)
+			seedLogStatRows(t, db, []Log{
+				{Type: LogTypeConsume, UserId: 1, TokenId: 711, TokenName: "solo-name", Quota: 3, Other: `{}`},
+				{Type: LogTypeConsume, UserId: 1, TokenId: 712, TokenName: "other-name", Quota: 77, Other: `{}`},
+			})
+
+			// Type left at LogTypeUnknown on purpose: no earlier branch may
+			// prime the gorm chain before the token condition.
+			_, total, err := GetAllLogs(LogFilter{Type: LogTypeUnknown, TokenName: "solo-name"}, 0, 10)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), total,
+				"a token-only filter on an unprimed chain must still restrict the rows")
+		})
+	}
+}

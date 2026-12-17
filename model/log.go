@@ -554,7 +554,11 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", f.Username); err != nil {
 		return nil, err
 	}
-	applyTokenNameFilter(tx, "logs", f.TokenName)
+	// MUST reassign: when every earlier branch is skipped (type=0, empty
+	// model/username), this is the FIRST Where on the raw LOG_DB handle —
+	// gorm clones the root handle on that call, and dropping the return
+	// value silently discards the whole token condition.
+	tx = applyTokenNameFilter(tx, "logs", f.TokenName)
 	if f.RequestId != "" {
 		tx = tx.Where("logs.request_id = ?", f.RequestId)
 	}
@@ -765,7 +769,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		if query, filterErr = applyExplicitLogTextFilter(query, "model_name", modelName); filterErr != nil {
 			return nil, filterErr
 		}
-		applyTokenNameFilter(query, "", tokenName)
+		query = applyTokenNameFilter(query, "", tokenName)
 		if channel != 0 {
 			query = query.Where("channel_id = ?", channel)
 		}
@@ -852,7 +856,7 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if username != "" {
 		tx = tx.Where("username = ?", username)
 	}
-	applyTokenNameFilter(tx, "", tokenName)
+	tx = applyTokenNameFilter(tx, "", tokenName)
 	if startTimestamp != 0 {
 		tx = tx.Where("created_at >= ?", startTimestamp)
 	}
