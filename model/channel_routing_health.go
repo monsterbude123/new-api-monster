@@ -138,8 +138,48 @@ type channelRoutingRecord struct {
 	samples      int
 	successEWMA  float64 // [0,1]
 	latencyEWMA  float64 // milliseconds
+	firstEWMA    float64 // milliseconds — time-to-FIRST-stream-chunk (0 = no sample yet)
 	lastSampleAt time.Time
 	multiplier   float64
+}
+
+// RecordChannelFirstChunk folds one time-to-first-stream-chunk sample
+// (milliseconds) into the channel's first-chunk EWMA. Call only when the
+// upstream actually produced its first chunk; channels that hang before the
+// first chunk simply stop refreshing this EWMA, which is the signal the
+// admin card needs (a stale/slow TTFT is the blocking indicator).
+func RecordChannelFirstChunk(channelID int, model string, firstChunkMs int64) {
+	if channelID <= 0 || model == "" || firstChunkMs < 0 {
+		return
+	}
+	firstChunkMs = min(firstChunkMs, int64(math.MaxInt32))
+	now := channelRoutingNow()
+
+	channelRoutingStore.mu.Lock()
+	defer channelRoutingStore.mu.Unlock()
+
+	key := channelRoutingKey{channelID: channelID, model: model}
+	record, ok := channelRoutingStore.records[key]
+	if !ok {
+		channelRoutingStore.records[key] = &channelRoutingRecord{
+			samples:      1,
+			firstEWMA:    float64(firstChunkMs),
+			lastSampleAt: now,
+			multiplier:   1.0,
+		}
+		return
+	}
+	elapsed := now.Sub(record.lastSampleAt)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	if record.firstEWMA <= 0 {
+		record.firstEWMA = float64(firstChunkMs)
+	} else {
+		record.firstEWMA = channelRoutingEWMAStep(record.firstEWMA, float64(firstChunkMs), elapsed, channelRoutingLatencyHalfLife)
+	}
+	record.samples++
+	record.lastSampleAt = now
 }
 
 var channelRoutingStore = struct {
@@ -163,14 +203,15 @@ var channelRoutingRecompute sync.Mutex
 // ChannelName is the display name resolved at the controller layer (empty
 // when the channel is gone); the store itself keeps only the id.
 type ChannelRoutingHealth struct {
-	ChannelID    int
-	ChannelName  string
-	Model        string
-	Samples      int
-	SuccessEWMA  float64
-	LatencyEWMA  float64
-	Multiplier   float64
-	LastSampleAt time.Time
+	ChannelID      int
+	ChannelName    string
+	Model          string
+	Samples        int
+	SuccessEWMA    float64
+	LatencyEWMA    float64
+	FirstChunkEWMA float64 // ms to FIRST stream chunk; 0 = no first-chunk sample yet
+	Multiplier     float64
+	LastSampleAt   time.Time
 }
 
 // RecordChannelAttempt records ONE dispatched upstream attempt of the Relay
@@ -252,13 +293,14 @@ func SnapshotChannelRoutingHealth() []ChannelRoutingHealth {
 	rows := make([]ChannelRoutingHealth, 0, len(channelRoutingStore.records))
 	for key, record := range channelRoutingStore.records {
 		rows = append(rows, ChannelRoutingHealth{
-			ChannelID:    key.channelID,
-			Model:        key.model,
-			Samples:      record.samples,
-			SuccessEWMA:  record.successEWMA,
-			LatencyEWMA:  record.latencyEWMA,
-			Multiplier:   record.multiplier,
-			LastSampleAt: record.lastSampleAt,
+			ChannelID:     key.channelID,
+			Model:         key.model,
+			Samples:       record.samples,
+			SuccessEWMA:   record.successEWMA,
+			LatencyEWMA:   record.latencyEWMA,
+			FirstChunkEWMA: record.firstEWMA,
+			Multiplier:    record.multiplier,
+			LastSampleAt:  record.lastSampleAt,
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool {

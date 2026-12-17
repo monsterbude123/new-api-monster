@@ -168,3 +168,12 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:3000/api/data/self"
 ```
 [ ] 改动文件用 git diff 人工 review 一遍
 ```
+
+## 面板数据真实性对账（并发/队列面板）
+
+面板行是否"假数据"，三方对账一次定论：
+1. **Redis 租约**：`conc:<scope>` ZSET 按 score(到期 ms) 分活/过期——`ZCount key nowMs +inf` 为真在途，
+   `ZCard−live` 为泄漏（acquire 懒回收前的僵尸）。
+2. **DB 令牌/渠道名**：面板行主体应与 tokens.name / channels.name 对上（feed 已存 tokenName/channelName）。
+3. **上游连接**：宿主 `ss -tn state established | grep <上游端口>`——处理中但无 ESTABLISHED = 上游已断、
+   网关还在等（客户端断开不熔断上游流，STREAMING_TIMEOUT 内一直挂着，这是当前已知行为）。

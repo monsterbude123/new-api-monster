@@ -7965,6 +7965,7 @@
     "Started at": "開始處理",
     "Ended at": "回應結束",
     "Chart": "圖線",
-    "Stuck": "滯留中"
+    "Stuck": "滯留中",
+    "First chunk (ms)": "首包 (ms)"
   }
 }

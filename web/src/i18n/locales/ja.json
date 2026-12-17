@@ -7965,6 +7965,7 @@
     "Started at": "処理開始",
     "Ended at": "応答終了",
     "Chart": "チャート",
-    "Stuck": "滞留"
+    "Stuck": "滞留",
+    "First chunk (ms)": "最初のチャンク (ms)"
   }
 }

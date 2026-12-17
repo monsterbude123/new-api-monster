@@ -30,7 +30,7 @@ import { cn } from '@/lib/utils'
 import { useChannelRoutingHealth } from '../hooks/use-channel-routing-health'
 import { formatRoutingHealthRow } from '../lib/concurrency-transform'
 
-const COLUMN_COUNT = 7
+const COLUMN_COUNT = 8
 
 // Filled multiplier chips (Variant E): boosted >1 green, inactive =1 muted,
 // penalised <1 amber — the displayed number itself is unchanged. Chip text
@@ -117,6 +117,27 @@ export function RoutingHealthCard() {
                 <TableHead className='text-right'>
                   {t('Latency EWMA (ms)')}
                 </TableHead>
+                <TableHead className='text-right'>
+                  {/* 首包：阻塞分析的关键指标——上游到第一个流块的耗时。 */}
+                  <span className='flex items-center justify-end gap-1'>
+                    {t('First chunk (ms)')}
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <CircleHelp
+                            aria-hidden='true'
+                            className='text-muted-foreground size-3 cursor-help'
+                          />
+                        }
+                      />
+                      <TooltipContent className='max-w-72'>
+                        {t(
+                          'EWMA of time to the first stream chunk. Slow first chunk (prefill of huge contexts) is what makes clients hang — the panel flags amber past 5s.'
+                        )}
+                      </TooltipContent>
+                    </Tooltip>
+                  </span>
+                </TableHead>
                 <TableHead className='text-right'>{t('Multiplier')}</TableHead>
                 <TableHead>{t('Last sample')}</TableHead>
               </TableRow>
@@ -140,6 +161,19 @@ export function RoutingHealthCard() {
                   } else if (row.Multiplier < 1) {
                     chip = MULTIPLIER_CHIP.penalised
                   }
+                  // 首包延迟告警色：>5s 琥珀（大上下文 prefill 排队），
+                  // >30s 红（进入客户端看门狗区间，阻塞实证）。
+                  let ttftTone = 'text-muted-foreground'
+                  if (display.firstChunkMs !== '-') {
+                    const ms = Number(display.firstChunkMs)
+                    if (ms > 30000) {
+                      ttftTone = 'text-destructive font-semibold'
+                    } else if (ms > 5000) {
+                      ttftTone = 'text-warning font-semibold'
+                    }
+                  }
+                  // 首包延迟告警色：>5s 琥珀（大上下文 prefill 排队），
+                  // >30s 红（进入客户端看门狗区间，阻塞实证）。
                   return (
                     <TableRow key={`${row.ChannelID}:${row.Model}`}>
                       <TableCell>
@@ -181,6 +215,9 @@ export function RoutingHealthCard() {
                       </TableCell>
                       <TableCell className='text-right tabular-nums'>
                         {display.latencyMs}
+                      </TableCell>
+                      <TableCell className='text-right tabular-nums'>
+                        <span className={ttftTone}>{display.firstChunkMs}</span>
                       </TableCell>
                       <TableCell className='text-right'>
                         <span

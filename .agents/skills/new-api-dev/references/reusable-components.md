@@ -35,3 +35,4 @@
 | 状态 | Zustand `web/src/stores/` | `useAuthStore((s) => s.auth.user)` 选择器订阅 |
 | i18n | `useTranslation()` + `t('English key')` | 7 语言文件同步 |
 | **TDD 测试框架** | Vitest + Testing Library + `bun run test` | 组件 snapshot + render + interaction |
+| 队列播报卡（生命周期环形 feed） | `web/src/features/concurrency/components/queue-feed-card.tsx` + `service/concurrency/queue_feed.go` | 环形 50、条目锁、快照深拷贝；前端单定时器契约（勿逐行开 timer） |

@@ -401,6 +401,8 @@ export interface ChannelRoutingHealthRow {
   Samples: number
   SuccessEWMA: number
   LatencyEWMA: number
+  /** EWMA of time-to-FIRST-stream-chunk in ms; 0/absent = no first-chunk sample yet. */
+  FirstChunkEWMA?: number
   Multiplier: number
   LastSampleAt: string
 }
@@ -409,6 +411,7 @@ export interface ChannelRoutingHealthRow {
 export interface ChannelRoutingHealthDisplay {
   successRate: string
   latencyMs: string
+  firstChunkMs: string
   multiplier: string
   lastSampleAt: string
 }
@@ -427,6 +430,9 @@ export function formatRoutingHealthRow(
   return {
     successRate: formatPercent(row.SuccessEWMA * 100),
     latencyMs: String(Math.round(row.LatencyEWMA)),
+    firstChunkMs: row.FirstChunkEWMA
+      ? String(Math.round(row.FirstChunkEWMA))
+      : '-',
     multiplier: row.Multiplier.toFixed(2),
     lastSampleAt: Number.isNaN(when.getTime()) ? '-' : formatDateTimeStr(when),
   }

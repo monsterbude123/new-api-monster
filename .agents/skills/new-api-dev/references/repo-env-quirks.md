@@ -60,3 +60,18 @@ git worktree remove <临时盘>/premerge-check --force
 同用例在合并前 HEAD 上同样失败 ⇒ 环境问题（如日志句柄锁导致的 TempDir 清理失败），
 不改代码、如实记录。本仓已知环境假失败：middleware 的
 `TestAccessAndPanicLogsFollowLogRotation`（Windows 文件锁）。
+
+## node:sqlite 与 WAL 库（2026-12-17 实测）
+
+- `node:sqlite` 读 WAL 模式 SQLite：只 docker cp 主文件（缺 -wal/-shm）会 prepare 报错。
+  要么三件套一起拷，要么先 `docker stop` 让 WAL checkpoint 再拷。
+- host bash 生成的 hash 用 `cut -c7-` + 重定向截尾会**砍掉最后 1 字符**（bcrypt 60→59 导致
+  登录验证永远失败）。校验长度（`awk '{print length}'`）后再入库。
+- `psql -c "DROP DATABASE ...; CREATE DATABASE ..."` 多语句整体在事务块里 → DROP 报错。
+  分两条 `-c` 执行。
+
+## Jenkins scriptText（190 运维探针）
+
+- Groovy 里含 `$( )`、嵌套单引号的复杂命令会被双层展开打碎——用文件方式
+  `--data-urlencode "script@<文件>"`，内容避免 `$` 与单引号嵌套；管道放
+  `["bash","-c","..."].execute()` 里（文件方式已实测稳定）。

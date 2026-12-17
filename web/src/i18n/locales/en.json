@@ -7965,6 +7965,7 @@
     "Started at": "Started at",
     "Ended at": "Ended at",
     "Chart": "Chart",
-    "Stuck": "Stuck"
+    "Stuck": "Stuck",
+    "First chunk (ms)": "First chunk (ms)"
   }
 }

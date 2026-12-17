@@ -7965,6 +7965,7 @@
     "Started at": "Début du traitement",
     "Ended at": "Fin de la réponse",
     "Chart": "Graphique",
-    "Stuck": "Bloqué"
+    "Stuck": "Bloqué",
+    "First chunk (ms)": "Premier chunk (ms)"
   }
 }

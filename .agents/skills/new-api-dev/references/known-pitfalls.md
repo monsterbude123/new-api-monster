@@ -27,3 +27,6 @@
 | 20 | gorm 条件 helper 对**根句柄**（如 `LOG_DB`）裸调用不接返回值：`applyXxx(tx, ...)` | 根句柄首次链式调用会 **clone 并返回新实例**，丢弃返回值 = **整段条件无声消失**；且只有当它是第一个条件时才触发（前面有分支时那些分支先 clone"掩护"了它，测试全绿、线上失效——2026-12-16 usage-logs 令牌名筛选实测） | 条件函数一律 `tx = applyXxx(tx, ...)` 接返回值；新增筛选条件必须带「**唯一条件**」回归用例（其余分支全跳过，如 type=0 + 仅此一条件），否则测试会被前置分支掩护 |
 
 历史教训（embed 白屏）：#1 / #2 + `web/AGENTS.md` §3.16。
+| 21 | 新增文件靠 `git add -u` 提交 | `-u` 只收已跟踪文件，新文件漏提 → CI 编译失败（middleware 引用不存在的实现，#18 实录） | 新建文件必须显式 `git add <路径>`；提交前 `go build ./...` 全量过一遍再推 |
+| 22 | 并发快照 Current 用 `ZCard` 统计租约桶 | 过期未回收的泄漏租约（无新 acquire 触发回收）被数成"在途"，Current 虚高、阻塞点不可见（2026-12-16 滞留 7 分钟实测） | 活跃口径用 `ZCount(key, nowMs, +inf)`；过期差值单列 `expiredLeases`，最老租约年龄单列 `oldestLeaseSeconds`（阻塞点显性化） |
+| 23 | 二次 `go build -o xxx` 忘带 `GOOS=linux` | Windows exe 覆盖 linux 产物 → 容器经 WSL interop 执行 → **秒退 exit 0 且零日志**（极难排查） | 交叉编译命令必须显式带 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`；容器秒退零日志先查 `file <binary>` 架构 |

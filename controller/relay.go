@@ -354,6 +354,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				latencyMs = 0
 			}
 			model.RecordChannelAttempt(channel.Id, relayInfo.OriginModelName, latencyMs, newAPIError == nil)
+			// TTFT (首包) 单独入 EWMA：阻塞分析的关键信号是"到第一个流块的时间"，
+			// 与整体时长分开看；未回首包（FirstResponseTime 零值）不采样。
+			if !relayInfo.FirstResponseTime.IsZero() {
+				model.RecordChannelFirstChunk(channel.Id, relayInfo.OriginModelName, relayInfo.FirstResponseTime.UnixMilli()-relayInfo.StartTime.UnixMilli())
+			}
 		}
 		finishReply()
 

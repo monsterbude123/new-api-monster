@@ -7965,6 +7965,7 @@
     "Started at": "Bắt đầu xử lý",
     "Ended at": "Kết thúc phản hồi",
     "Chart": "Biểu đồ",
-    "Stuck": "Kẹt lại"
+    "Stuck": "Kẹt lại",
+    "First chunk (ms)": "Chunk đầu (ms)"
   }
 }
