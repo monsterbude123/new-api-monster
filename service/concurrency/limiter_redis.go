@@ -679,14 +679,36 @@ func (r *RedisLimiter) Snapshot(ctx context.Context) ([]ScopeSnapshot, error) {
 	}
 	merged := make(map[ScopeKey]ScopeSnapshot, len(members))
 	for _, key := range members {
-		count, err := r.rdb.ZCard(opCtx, key).Result()
+		// Blocking-visibility counts (2026-12-16 stale-first-chunk incident):
+		// Current = leases whose TTL is still live (ZCOUNT), NOT ZCard — a
+		// ZCard here counted EXPIRED leases that no acquire has reclaimed yet
+		// (a 21-minute-old ghost made the bucket look busy). The expired
+		// remainder and the oldest lease's age surface next to it so the
+		// admin page can show the actual blocking point and the leak.
+		// nowUnix is already milliseconds despite the legacy name; do NOT
+		// scale it again (a µs-shaped minimum made ZCOUNT silently 0).
+		nowMs := nowUnix()
+		total, err := r.rdb.ZCard(opCtx, key).Result()
+		if err != nil {
+			common.SysError(fmt.Sprintf("%s snapshot fell back to in-memory view: %v", degradeWarnPrefix, err))
+			r.noteDegraded()
+			return r.fallback.Snapshot(ctx)
+		}
+		active, err := r.rdb.ZCount(opCtx, key, fmt.Sprint(nowMs), "+inf").Result()
 		if err != nil {
 			common.SysError(fmt.Sprintf("%s snapshot fell back to in-memory view: %v", degradeWarnPrefix, err))
 			r.noteDegraded()
 			return r.fallback.Snapshot(ctx)
 		}
 		name := ScopeKey(strings.TrimPrefix(key, r.prefix))
-		merged[name] = scopeRow(name, int(count), 0, nowUnix())
+		row := scopeRow(name, int(active), 0, nowUnix())
+		row.ExpiredLeases = int(total) - int(active)
+		if oldest, err := r.rdb.ZRangeWithScores(opCtx, key, 0, 0).Result(); err == nil && len(oldest) > 0 {
+			if age := nowMs - int64(oldest[0].Score); age > 0 {
+				row.OldestLeaseSeconds = int(age / 1000)
+			}
+		}
+		merged[name] = row
 	}
 	// D-15 merge: add the local fallback buckets (the only slots Redis has
 	// never seen) per scope — same-scope rows combine into one, otherwise the

@@ -102,6 +102,14 @@ type ScopeSnapshot struct {
 	Limit       int      `json:"limit"`
 	Utilization float64  `json:"utilization"`
 	LastUpdated int64    `json:"lastUpdatedAt"`
+	// OldestLeaseSeconds is the age of the oldest lease still sitting in the
+	// bucket (expired-or-not), rounded down to seconds; 0 when the bucket is
+	// empty. A large value is the blocking indicator the admin page needs.
+	OldestLeaseSeconds int `json:"oldestLeaseSeconds"`
+	// ExpiredLeases counts leases whose TTL already passed but whose member
+	// still sits in the ZSET (reclaimed lazily by the next acquire). Anything
+	// above zero means the bucket's Current is stale-inflated until then.
+	ExpiredLeases int `json:"expiredLeases"`
 	// SubjectName is the display name of the subject, resolved at the
 	// controller layer after the limiter snapshot (token name / username /
 	// channel name); empty when the subject row is gone or unresolved.

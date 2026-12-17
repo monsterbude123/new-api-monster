@@ -4276,6 +4276,8 @@
     "Notifications": "通知",
     "Notifications to receive": "接收哪些通知",
     "Now a user whose user group is vip creates tokens with different groups and makes one call with each:": "现在，一个用户分组为 vip 的用户创建了不同分组的令牌，各调用一次：",
+    "Oldest in-flight": "最久在途",
+    "leaked": "泄漏",
     "Nucleus sampling probability mass": "核采样累计概率",
     "Number": "数值",
     "Number of codes to create": "要创建的代码数量",

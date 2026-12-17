@@ -40,6 +40,19 @@ export interface ConcurrencyScopeSnapshot {
    * queued field.
    */
   queued?: number
+  /**
+   * Age in seconds of the oldest lease still sitting in the bucket
+   * (expired-or-not; absent in history rows). A large value is the
+   * blocking indicator: the bucket has been holding something for a long
+   * time. 0/absent when the bucket is empty.
+   */
+  oldestLeaseSeconds?: number
+  /**
+   * Leases whose TTL already passed but that no acquire has reclaimed yet
+   * (live snapshot only). Above zero means the bucket's current count was
+   * stale-inflated until the next acquire reclaims them.
+   */
+  expiredLeases?: number
 }
 
 /**

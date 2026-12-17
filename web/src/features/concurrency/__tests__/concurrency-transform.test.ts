@@ -377,8 +377,16 @@ describe('deriveWindowKpi (historical window tiles)', () => {
       { t: 10000, inFlight: 2, rejections: 0, queued: 3 },
     ]
     const wk = deriveWindowKpi(points)
-    assert.equal(wk.peakQueued, 6, 'the queued max wins, absent points read as 0')
-    assert.equal(wk.peak, 9, 'in-flight peak is unaffected by the queued series')
+    assert.equal(
+      wk.peakQueued,
+      6,
+      'the queued max wins, absent points read as 0'
+    )
+    assert.equal(
+      wk.peak,
+      9,
+      'in-flight peak is unaffected by the queued series'
+    )
   })
 })
 

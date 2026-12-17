@@ -1862,3 +1862,34 @@ func TestRedisLimiterDocker_RenewalKeepsLongHoldAcrossTTL(t *testing.T) {
 	require.EqualValues(t, baseline, client.DBSize(ctx).Val(),
 		"DBSIZE must return to baseline — no key accumulation")
 }
+
+// TestRedisLimiter_SnapshotCountsLiveLeasesOnly pins the blocking-visibility
+// contract (2026-12-16 stale-first-chunk incident): Snapshot's Current counts
+// only leases whose TTL is still live — an expired, not-yet-reclaimed lease
+// (the 21-minute ghost that made a bucket look busy) surfaces as
+// ExpiredLeases instead — and OldestLeaseSeconds reports the oldest member's
+// age so the admin page can point at the actual blocking bucket.
+func TestRedisLimiter_SnapshotCountsLiveLeasesOnly(t *testing.T) {
+	_, lim, client := newRedisLimiterFixture(t)
+	ctx := context.Background()
+	scope := ScopeKey("key:99:gpt-4o")
+	key := "conc:key:99:gpt-4o"
+
+	rel, err := lim.AcquireBatch(ctx, []ScopeLimit{{Scope: scope, Limit: 5}})
+	require.NoError(t, err)
+	defer rel()
+
+	// A ghost lease whose TTL expired long ago (score in the past).
+	past := float64(nowUnix() - 60_000)
+	require.NoError(t, client.ZAdd(ctx, key, &redis.Z{Score: past, Member: "ghost:old"}).Err())
+
+	rows, err := lim.Snapshot(ctx)
+	require.NoError(t, err)
+	row := rows[0]
+	require.EqualValues(t, 1, row.Current,
+		"Current must count only live leases, never the expired ghost")
+	require.EqualValues(t, 1, row.ExpiredLeases,
+		"the expired-but-unreclaimed lease must surface as a leak count")
+	require.GreaterOrEqual(t, row.OldestLeaseSeconds, 60,
+		"the oldest member is the ghost scored 60s in the past, so its age is at least 60s")
+}

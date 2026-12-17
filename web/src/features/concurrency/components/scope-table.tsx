@@ -89,6 +89,9 @@ export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
             <TableHead>{t('Model')}</TableHead>
             <TableHead className='text-right'>{t('Current / limit')}</TableHead>
             <TableHead className='text-right'>{t('Queued')}</TableHead>
+            <TableHead className='text-right'>
+              {t('Oldest in-flight')}
+            </TableHead>
             <TableHead className='min-w-[160px]'>{t('Utilisation')}</TableHead>
           </TableRow>
         </TableHeader>
@@ -96,7 +99,7 @@ export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
           {ordered.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={6}
+                colSpan={7}
                 className='text-muted-foreground py-8 text-center'
               >
                 {emptyMessage}
@@ -161,6 +164,30 @@ export function ScopeTable({ scopes, windowed, loading }: ScopeTableProps) {
                       </span>
                     ) : (
                       <span className='text-muted-foreground'>0</span>
+                    )}
+                  </TableCell>
+                  <TableCell className='text-right tabular-nums'>
+                    {/* Blocking indicator: the age of the oldest lease in
+                        this bucket. >60s turns amber (a request hanging on a
+                        slow upstream); expired-but-unreclaimed leases show
+                        as a red leak count. */}
+                    {(s.expiredLeases ?? 0) > 0 ? (
+                      <span className='text-destructive font-semibold'>
+                        {t('leaked')} ×{s.expiredLeases}
+                      </span>
+                    ) : (
+                      <span
+                        className={cn(
+                          'tabular-nums',
+                          (s.oldestLeaseSeconds ?? 0) > 60
+                            ? 'font-semibold text-warning'
+                            : 'text-muted-foreground'
+                        )}
+                      >
+                        {(s.oldestLeaseSeconds ?? 0) > 0
+                          ? `${s.oldestLeaseSeconds}s`
+                          : '—'}
+                      </span>
                     )}
                   </TableCell>
                   <TableCell>

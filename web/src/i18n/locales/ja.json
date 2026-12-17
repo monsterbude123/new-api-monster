@@ -4276,6 +4276,8 @@
     "Notifications": "通知",
     "Notifications to receive": "受け取る通知",
     "Now a user whose user group is vip creates tokens with different groups and makes one call with each:": "ここで、ユーザーグループが vip のユーザーが異なるグループのトークンを作成し、それぞれ1回ずつ呼び出します：",
+    "Oldest in-flight": "最長滯留",
+    "leaked": "リーク",
     "Nucleus sampling probability mass": "核サンプリングの累積確率",
     "Number": "数値",
     "Number of codes to create": "作成するコードの数",
