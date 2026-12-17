@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -861,6 +862,64 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 
 	return stat, nil
+}
+
+// ChannelModelThroughput is one (channel, model) row of a windowed consume-log
+// aggregate: responded requests and completion tokens inside the window.
+type ChannelModelThroughput struct {
+	ChannelID        int
+	ModelName        string
+	RequestCount     int64
+	CompletionTokens int64
+}
+
+// SumChannelModelThroughput aggregates the consume logs of [start, end] per
+// (channel, model) — the routing-health card's window req/min and tokens/s.
+// channelIDs narrows the scan to those channels; an empty slice means all.
+func SumChannelModelThroughput(startTimestamp int64, endTimestamp int64, channelIDs []int) ([]ChannelModelThroughput, error) {
+	tx := LOG_DB.Table("logs").
+		Select("channel_id, model_name, count(*) request_count, COALESCE(sum(completion_tokens), 0) completion_tokens").
+		Where("type = ?", LogTypeConsume).
+		Where("created_at >= ?", startTimestamp).
+		Where("created_at <= ?", endTimestamp)
+	if len(channelIDs) > 0 {
+		tx = tx.Where("channel_id IN ?", channelIDs)
+	}
+	var rows []ChannelModelThroughput
+	err := tx.Group("channel_id, model_name").Scan(&rows).Error
+	return rows, err
+}
+
+// ChannelModelThroughputBucket is one (channel, model, time-bucket) cell of
+// the windowed throughput series. BucketStart is unix seconds aligned down
+// to the bucket width.
+type ChannelModelThroughputBucket struct {
+	ChannelID        int
+	ModelName        string
+	BucketStart      int64
+	RequestCount     int64
+	CompletionTokens int64
+}
+
+// SumChannelModelThroughputBuckets aggregates the consume logs of [start,
+// end] into fixed time buckets per (channel, model) — the routing-health
+// card's per-channel line view. The bucket start is computed with plain
+// integer modulo so the same query runs on SQLite, MySQL, PostgreSQL and
+// ClickHouse alike. bucketSeconds is a server-derived integer, so inlining
+// it into the expression is safe.
+func SumChannelModelThroughputBuckets(startTimestamp int64, endTimestamp int64, bucketSeconds int64, channelIDs []int) ([]ChannelModelThroughputBucket, error) {
+	bucketExpr := fmt.Sprintf("(created_at - (created_at %% %d))", bucketSeconds)
+	tx := LOG_DB.Table("logs").
+		Select("channel_id, model_name, " + bucketExpr + " bucket_start, count(*) request_count, COALESCE(sum(completion_tokens), 0) completion_tokens").
+		Where("type = ?", LogTypeConsume).
+		Where("created_at >= ?", startTimestamp).
+		Where("created_at <= ?", endTimestamp)
+	if len(channelIDs) > 0 {
+		tx = tx.Where("channel_id IN ?", channelIDs)
+	}
+	var rows []ChannelModelThroughputBucket
+	err := tx.Group("channel_id, model_name, " + bucketExpr).Scan(&rows).Error
+	return rows, err
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {

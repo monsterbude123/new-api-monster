@@ -52,6 +52,7 @@ func newSnapshotEngine(t *testing.T, userID, role int) *gin.Engine {
 	})
 	r.GET("/api/concurrency/snapshot", GetConcurrencySnapshot)
 	r.GET("/api/concurrency/history", GetConcurrencyHistory)
+	r.GET("/api/concurrency/routing-health", GetChannelRoutingHealth)
 	return r
 }
 
@@ -561,4 +562,70 @@ func TestHistoryEndpoint_AuthzValidationAndRead(t *testing.T) {
 func writeHistoryFixture(t *testing.T, dir, name, content string) error {
 	t.Helper()
 	return os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
+}
+
+// TestRoutingHealth_WindowedThroughputAndSeries pins the windowed-enrichment
+// contract: rows keep the PascalCase EWMA fields and gain camelCase
+// reqPerMin / tokensPerSec / windowSeconds, and ?window=&series=1 attaches
+// the per-(channel,model) time buckets. Regression: the enrichment used to
+// index views[i] on a ZERO-LENGTH slice (make with cap but no len), panicking
+// the endpoint whenever at least one EWMA row existed — caught live on the
+// local dev stack, where the admin card 500'd on every poll.
+func TestRoutingHealth_WindowedThroughputAndSeries(t *testing.T) {
+	require.NoError(t, authz.Init(newAuthzDB(t)))
+
+	// An empty logs table is enough: the aggregate must return honest zeros
+	// over the requested window, not fail, when the window saw no traffic.
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.Channel{}))
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	model.DB, model.LOG_DB = db, db
+	t.Cleanup(func() { model.DB, model.LOG_DB = previousDB, previousLogDB })
+
+	model.ResetChannelRoutingHealth()
+	t.Cleanup(model.ResetChannelRoutingHealth)
+	// One (channel, model) pair with samples — the row that used to panic.
+	for range 12 {
+		model.RecordChannelAttempt(44, "qwen-dev", 120, true)
+	}
+
+	r := newSnapshotEngine(t, 1, common.RoleAdminUser)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(
+		http.MethodGet,
+		"/api/concurrency/routing-health?window=900&series=1",
+		nil,
+	)
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), "Panic detected",
+		"the windowed enrichment must never panic on a non-empty snapshot")
+
+	var body struct {
+		Rows   []map[string]any `json:"data"`
+		Series []map[string]any `json:"series"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Rows, 1)
+	row := body.Rows[0]
+	assert.EqualValues(t, 44, row["ChannelID"], "EWMA row keeps its PascalCase fields")
+	assert.EqualValues(t, 12, row["Samples"])
+	assert.Contains(t, row, "reqPerMin", "the camelCase windowed aggregate must be present")
+	assert.Contains(t, row, "tokensPerSec")
+	assert.EqualValues(t, 900, row["windowSeconds"])
+	assert.InDelta(t, 0.0, row["reqPerMin"], 1e-9,
+		"an empty logs table reads honest zeros over the window")
+	require.NotNil(t, body.Series, "series serializes as [] not null when empty")
+	assert.Empty(t, body.Series)
+
+	// window validation: a garbage window fails loudly.
+	w2 := httptest.NewRecorder()
+	req2, _ := http.NewRequest(
+		http.MethodGet,
+		"/api/concurrency/routing-health?window=abc",
+		nil,
+	)
+	r.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusBadRequest, w2.Code)
 }

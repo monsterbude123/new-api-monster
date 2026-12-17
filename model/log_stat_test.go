@@ -2,6 +2,7 @@ package model
 
 import (
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -171,6 +172,67 @@ func TestSumUsedQuotaSurvivesMalformedOtherBlob(t *testing.T) {
 			require.NotNil(t, stat.CacheHitRate)
 			assert.InDelta(t, 50.0/350.0*100, *stat.CacheHitRate, 0.01,
 				"only the numeric cache token counts toward the hit rate")
+		})
+	}
+}
+
+// TestSumChannelModelThroughput pins the routing-health card's window
+// aggregate: consume logs group per (channel, model), other log types and
+// out-of-window rows stay out, and the channel filter narrows the scan.
+func TestSumChannelModelThroughput(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openLogStatTestDB(t, dialect)
+
+			windowEnd := time.Now().Add(-2 * time.Hour).Unix()
+			windowStart := windowEnd - 60
+			inWindow := windowStart + 10
+			seedLogStatRows(t, db, []Log{
+				{Type: LogTypeConsume, CreatedAt: inWindow, ChannelId: 44, ModelName: "Qwen4-35B", PromptTokens: 100, CompletionTokens: 50},
+				{Type: LogTypeConsume, CreatedAt: inWindow, ChannelId: 44, ModelName: "Qwen4-35B", PromptTokens: 100, CompletionTokens: 70},
+				{Type: LogTypeConsume, CreatedAt: inWindow, ChannelId: 44, ModelName: "bge-m3", PromptTokens: 10, CompletionTokens: 0},
+				{Type: LogTypeConsume, CreatedAt: inWindow, ChannelId: 37, ModelName: "Qwen4-35B", PromptTokens: 0, CompletionTokens: 900},
+				// Out of window and non-consume rows must not count.
+				{Type: LogTypeConsume, CreatedAt: windowStart - 1, ChannelId: 44, ModelName: "Qwen4-35B", CompletionTokens: 999},
+				{Type: LogTypeError, CreatedAt: inWindow, ChannelId: 44, ModelName: "Qwen4-35B", CompletionTokens: 999},
+			})
+
+			rows, err := SumChannelModelThroughput(windowStart, windowEnd, nil)
+			require.NoError(t, err)
+			require.Len(t, rows, 3, "one row per surviving (channel, model) pair")
+			byPair := make(map[string]ChannelModelThroughput, len(rows))
+			for _, row := range rows {
+				byPair[strconv.Itoa(row.ChannelID)+"|"+row.ModelName] = row
+			}
+			assert.Equal(t, int64(2), byPair["44|Qwen4-35B"].RequestCount)
+			assert.Equal(t, int64(120), byPair["44|Qwen4-35B"].CompletionTokens)
+			assert.Equal(t, int64(1), byPair["44|bge-m3"].RequestCount)
+			assert.Equal(t, int64(0), byPair["44|bge-m3"].CompletionTokens)
+			assert.Equal(t, int64(900), byPair["37|Qwen4-35B"].CompletionTokens)
+
+			// The channel filter narrows the aggregate to those channels only.
+			narrow, err := SumChannelModelThroughput(windowStart, windowEnd, []int{37})
+			require.NoError(t, err)
+			require.Len(t, narrow, 1)
+			assert.Equal(t, 37, narrow[0].ChannelID)
+			assert.Equal(t, int64(1), narrow[0].RequestCount)
+			assert.Equal(t, int64(900), narrow[0].CompletionTokens)
+
+			// Buckets fold the same rows into 30s cells aligned on the epoch;
+			// both rows of pair (44, Qwen4-35B) share one bucket.
+			buckets, err := SumChannelModelThroughputBuckets(windowStart, windowEnd, 30, []int{44})
+			require.NoError(t, err)
+			require.Len(t, buckets, 2, "one bucket per (channel, model) pair with traffic")
+			bucketByKey := make(map[string]ChannelModelThroughputBucket, len(buckets))
+			for _, b := range buckets {
+				bucketByKey[strconv.Itoa(b.ChannelID)+"|"+b.ModelName] = b
+			}
+			qwen := bucketByKey["44|Qwen4-35B"]
+			assert.Equal(t, int64(2), qwen.RequestCount)
+			assert.Equal(t, int64(120), qwen.CompletionTokens)
+			assert.Equal(t, 0, int(qwen.BucketStart%30), "bucket start aligns on the bucket width")
+			m3 := bucketByKey["44|bge-m3"]
+			assert.Equal(t, int64(1), m3.RequestCount)
 		})
 	}
 }

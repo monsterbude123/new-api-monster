@@ -52,6 +52,23 @@ func requireConcurrencyRead(c *gin.Context, userID, role int) bool {
 	return false
 }
 
+// Window bounds for the routing-health throughput aggregate (?window=seconds).
+const (
+	routingHealthDefaultWindow = int64(15 * 60)
+	routingHealthMinWindow     = int64(60)
+	routingHealthMaxWindow     = int64(7 * 24 * 3600) // history retention parity
+)
+
+// routingHealthRowView is the JSON shape of one routing-health row: the live
+// EWMA state (PascalCase, untagged embed) plus the windowed relay throughput
+// the card renders as req/min and tokens/s columns.
+type routingHealthRowView struct {
+	model.ChannelRoutingHealth
+	ReqPerMin     float64 `json:"reqPerMin"`
+	TokensPerSec  float64 `json:"tokensPerSec"`
+	WindowSeconds int     `json:"windowSeconds"`
+}
+
 // GetChannelRoutingHealth returns the live per-(channel,model) EWMA routing
 // health (RTE-01) as an ops/test diagnostics view: samples, success/latency
 // EWMAs, the current effective-weight multiplier and the last sample time.
@@ -62,39 +79,134 @@ func requireConcurrencyRead(c *gin.Context, userID, role int) bool {
 // already reserves it for "ops diagnostics" — is exposed read-only behind the
 // same AdminAuth + ConcurrencyRead gate as the concurrency snapshot. It reads
 // process-memory state only and mutates nothing.
+//
+// Optional ?window=<seconds> (default 15m, clamped to [1m, 7d]) also
+// aggregates the window's consume logs per (channel, model) into req/min and
+// completion tokens/s. A failed aggregate fails the request loudly: silent
+// zeros would read as "no traffic" and are exactly the fake-data failure mode
+// this panel must not have.
 func GetChannelRoutingHealth(c *gin.Context) {
 	userID := c.GetInt("id")
 	role := c.GetInt("role")
 	if !requireConcurrencyRead(c, userID, role) {
 		return
 	}
+	windowSeconds := routingHealthDefaultWindow
+	if raw := c.Query("window"); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+				"message": "window (seconds) must be a positive integer",
+				"type":    "invalid_parameter",
+			}})
+			return
+		}
+		windowSeconds = parsed
+	}
+	windowSeconds = min(windowSeconds, routingHealthMaxWindow)
+	if windowSeconds < routingHealthMinWindow {
+		windowSeconds = routingHealthMinWindow
+	}
 	rows := model.SnapshotChannelRoutingHealth()
-	// Resolve the display channel name per row so the admin card renders
-	// "渠道名称" instead of a bare id; gone channels keep an empty name and
-	// the card falls back to its "#id" label.
-	if len(rows) > 0 && model.DB != nil {
+	views := make([]routingHealthRowView, len(rows))
+	if len(rows) > 0 {
 		channelIDs := make([]int, 0, len(rows))
 		for _, row := range rows {
 			if !slices.Contains(channelIDs, row.ChannelID) {
 				channelIDs = append(channelIDs, row.ChannelID)
 			}
 		}
-		var channels []model.Channel
-		if err := model.DB.Model(&model.Channel{}).
-			Select("id, name").
-			Where("id IN ?", channelIDs).
-			Find(&channels).Error; err != nil {
-			common.SysLog("concurrency routing health: loading channel names failed: " + err.Error())
+		// Resolve the display channel name per row so the admin card renders
+		// "渠道名称" instead of a bare id; gone channels keep an empty name and
+		// the card falls back to its "#id" label.
+		if model.DB != nil {
+			var channels []model.Channel
+			if err := model.DB.Model(&model.Channel{}).
+				Select("id, name").
+				Where("id IN ?", channelIDs).
+				Find(&channels).Error; err != nil {
+				common.SysLog("concurrency routing health: loading channel names failed: " + err.Error())
+			}
+			namesByID := make(map[int]string, len(channels))
+			for _, channel := range channels {
+				namesByID[channel.Id] = channel.Name
+			}
+			for i := range rows {
+				rows[i].ChannelName = namesByID[rows[i].ChannelID]
+			}
 		}
-		namesByID := make(map[int]string, len(channels))
-		for _, channel := range channels {
-			namesByID[channel.Id] = channel.Name
+		// Windowed relay throughput from the consume logs. Pairs without
+		// window traffic keep zero — an honest "no responded requests here".
+		end := time.Now().Unix()
+		start := end - windowSeconds
+		throughput, err := model.SumChannelModelThroughput(start, end, channelIDs)
+		if err != nil {
+			common.SysLog("concurrency routing health: window throughput failed: " + err.Error())
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{
+				"message": "Failed to query statistics",
+				"type":    "internal_error",
+			}})
+			return
 		}
+		byPair := make(map[string]model.ChannelModelThroughput, len(throughput))
+		for _, row := range throughput {
+			byPair[strconv.Itoa(row.ChannelID)+"|"+row.ModelName] = row
+		}
+		minutes := float64(windowSeconds) / 60
 		for i := range rows {
-			rows[i].ChannelName = namesByID[rows[i].ChannelID]
+			agg, ok := byPair[strconv.Itoa(rows[i].ChannelID)+"|"+rows[i].Model]
+			reqPerMin, tokensPerSec := 0.0, 0.0
+			if ok {
+				reqPerMin = float64(agg.RequestCount) / minutes
+				tokensPerSec = float64(agg.CompletionTokens) / float64(windowSeconds)
+			}
+			views[i] = routingHealthRowView{
+				ChannelRoutingHealth: rows[i],
+				ReqPerMin:            reqPerMin,
+				TokensPerSec:         tokensPerSec,
+				WindowSeconds:        int(windowSeconds),
+			}
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+	response := gin.H{"success": true, "data": views}
+	// Optional per-(channel,model) time series for the card's line view:
+	// bucketSeconds ≈ window/60 keeps the point count bounded (~60/series).
+	if c.Query("series") == "1" && len(rows) > 0 {
+		bucketSeconds := windowSeconds / 60
+		if bucketSeconds < 15 {
+			bucketSeconds = 15
+		}
+		end := time.Now().Unix()
+		start := end - windowSeconds
+		buckets, err := model.SumChannelModelThroughputBuckets(start, end, bucketSeconds, nil)
+		if err != nil {
+			common.SysLog("concurrency routing health: window series failed: " + err.Error())
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{
+				"message": "Failed to query statistics",
+				"type":    "internal_error",
+			}})
+			return
+		}
+		namesByID := make(map[int]string, len(rows))
+		for _, row := range rows {
+			namesByID[row.ChannelID] = row.ChannelName
+		}
+		bucketMinutes := float64(bucketSeconds) / 60
+		series := make([]gin.H, 0, len(buckets))
+		for _, b := range buckets {
+			series = append(series, gin.H{
+				"channelId":     b.ChannelID,
+				"modelName":     b.ModelName,
+				"channelName":   namesByID[b.ChannelID],
+				"bucketStart":   b.BucketStart,
+				"reqPerMin":     float64(b.RequestCount) / bucketMinutes,
+				"tokensPerSec":  float64(b.CompletionTokens) / float64(bucketSeconds),
+				"bucketSeconds": bucketSeconds,
+			})
+		}
+		response["series"] = series
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // SnapshotResponse is the JSON envelope returned by GET /api/concurrency/snapshot.

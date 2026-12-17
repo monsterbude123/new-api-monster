@@ -71,8 +71,10 @@ func TestQueueFeedConcurrentWriters(t *testing.T) {
 
 	rows := feed.Snapshot()
 	require.Len(t, rows, queueFeedCapacity, "the ring caps at 50 under concurrent writes")
-	for _, row := range rows {
-		require.NotZero(t, row.EnqueuedAt)
-		require.Equal(t, "done", row.Outcome)
+	// Index range: QueueFeedEntry embeds a sync.Mutex and vet flags copying
+	// it into the loop variable, even though Snapshot already returns copies.
+	for i := range rows {
+		require.NotZero(t, rows[i].EnqueuedAt)
+		require.Equal(t, "done", rows[i].Outcome)
 	}
 }
