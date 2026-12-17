@@ -26,7 +26,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { StatCard } from '@/features/dashboard/components/ui/stat-card'
 import { cn } from '@/lib/utils'
 
 import {
@@ -112,51 +111,54 @@ export function KpiCards({
 
   if (windowPoints) {
     const wk = deriveWindowKpi(windowPoints)
+    // Same compact strip as live mode: the four window aggregates share one
+    // card row and their explanations live in the hover tooltips.
     return (
-      <div className='grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 [&>*]:h-full'>
-        <StatCard
-          title={t('Peak in-flight')}
-          value={wk.peak}
-          description={t('Highest in-flight requests in the selected window.')}
-          icon={Activity}
-          tone='accent-1'
-          loading={windowLoading}
-          error={false}
-        />
-        <StatCard
-          title={t('Average in-flight')}
-          value={wk.avg.toFixed(1)}
-          description={t(
-            'Average in-flight requests across the selected window.'
-          )}
-          icon={Layers}
-          tone='accent-2'
-          loading={windowLoading}
-          error={false}
-        />
-        <StatCard
-          title={t('Rejected in window')}
-          value={wk.rejected}
-          description={t(
-            'Concurrency 429 responses observed in the trend window.'
-          )}
-          icon={ShieldAlert}
-          tone='accent-3'
-          loading={windowLoading}
-          error={false}
-        />
-        <StatCard
-          title={t('Active share')}
-          value={`${Math.round(wk.activeShare * 100)}%`}
-          description={t(
-            'Share of sampled time with at least one request in flight.'
-          )}
-          icon={Gauge}
-          tone='accent-3'
-          loading={windowLoading}
-          error={false}
-        />
-      </div>
+      <Card className='shrink-0'>
+        <CardContent className='flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3'>
+          <GaugeMetric
+            icon={<Activity className='text-accent-1 size-4' />}
+            label={t('Peak in-flight')}
+            value={wk.peak}
+            description={t(
+              'Highest in-flight requests in the selected window.'
+            )}
+            loading={windowLoading}
+          />
+          <GaugeMetric
+            icon={<Layers className='text-accent-2 size-4' />}
+            label={t('Average in-flight')}
+            value={wk.avg.toFixed(1)}
+            description={t(
+              'Average in-flight requests across the selected window.'
+            )}
+            loading={windowLoading}
+          />
+          <GaugeMetric
+            icon={<ShieldAlert className='text-destructive size-4' />}
+            label={t('Rejected in window')}
+            value={wk.rejected}
+            description={t(
+              'Concurrency 429 responses observed in the trend window.'
+            )}
+            tone={
+              wk.rejected > 0
+                ? 'bg-destructive/10 text-destructive rounded-md'
+                : undefined
+            }
+            loading={windowLoading}
+          />
+          <GaugeMetric
+            icon={<Gauge className='text-accent-3 size-4' />}
+            label={t('Active share')}
+            value={`${Math.round(wk.activeShare * 100)}%`}
+            description={t(
+              'Share of sampled time with at least one request in flight.'
+            )}
+            loading={windowLoading}
+          />
+        </CardContent>
+      </Card>
     )
   }
 

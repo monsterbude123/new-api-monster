@@ -24,7 +24,6 @@ import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -107,7 +106,24 @@ export function QueueSettingsForm(props: QueueSettingsFormProps) {
             name='concurrency.queue_depth_ratio'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Depth ratio')}</FormLabel>
+                <FormLabel className='flex items-center gap-1'>
+                  {t('Depth ratio')}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <CircleHelp
+                          aria-hidden='true'
+                          className='text-muted-foreground size-3 cursor-help'
+                        />
+                      }
+                    />
+                    <TooltipContent className='max-w-72'>
+                      {t(
+                        'Queue depth before capping: this multiple of the concurrency limit. Allowed values: 0 to 64.'
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                </FormLabel>
                 <FormControl>
                   <Input
                     type='number'
@@ -118,11 +134,6 @@ export function QueueSettingsForm(props: QueueSettingsFormProps) {
                     {...safeNumberFieldProps(field)}
                   />
                 </FormControl>
-                <FormDescription>
-                  {t(
-                    'Queue depth before capping: this multiple of the concurrency limit. Allowed values: 0 to 64.'
-                  )}
-                </FormDescription>
                 <FormMessage />
               </FormItem>
             )}
@@ -133,7 +144,24 @@ export function QueueSettingsForm(props: QueueSettingsFormProps) {
             name='concurrency.queue_depth_cap'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Depth cap')}</FormLabel>
+                <FormLabel className='flex items-center gap-1'>
+                  {t('Depth cap')}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <CircleHelp
+                          aria-hidden='true'
+                          className='text-muted-foreground size-3 cursor-help'
+                        />
+                      }
+                    />
+                    <TooltipContent className='max-w-72'>
+                      {t(
+                        'Upper bound on queued requests per bucket. Allowed values: 1 to 1024.'
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                </FormLabel>
                 <FormControl>
                   <Input
                     type='number'
@@ -144,11 +172,6 @@ export function QueueSettingsForm(props: QueueSettingsFormProps) {
                     {...safeNumberFieldProps(field)}
                   />
                 </FormControl>
-                <FormDescription>
-                  {t(
-                    'Upper bound on queued requests per bucket. Allowed values: 1 to 1024.'
-                  )}
-                </FormDescription>
                 <FormMessage />
               </FormItem>
             )}
@@ -159,7 +182,24 @@ export function QueueSettingsForm(props: QueueSettingsFormProps) {
             name='concurrency.queue_max_wait_seconds'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Max wait')}</FormLabel>
+                <FormLabel className='flex items-center gap-1'>
+                  {t('Max wait')}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <CircleHelp
+                          aria-hidden='true'
+                          className='text-muted-foreground size-3 cursor-help'
+                        />
+                      }
+                    />
+                    <TooltipContent className='max-w-72'>
+                      {t(
+                        'How long a request may wait before it is rejected with 429. Allowed values: 0 to 60.'
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                </FormLabel>
                 <FormControl>
                   <Input
                     type='number'
@@ -170,11 +210,6 @@ export function QueueSettingsForm(props: QueueSettingsFormProps) {
                     {...safeNumberFieldProps(field)}
                   />
                 </FormControl>
-                <FormDescription>
-                  {t(
-                    'How long a request may wait before it is rejected with 429. Allowed values: 0 to 60.'
-                  )}
-                </FormDescription>
                 <FormMessage />
               </FormItem>
             )}
