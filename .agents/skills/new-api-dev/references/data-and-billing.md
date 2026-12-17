@@ -261,3 +261,18 @@ func TestRealScenario_BillingRoundTrip(t *testing.T) { /* 断言具体数值，�
 4. 确认后跑 `GOWORK=off go test ./relayconvert -run TestGolden -update` 更新快照
 
 参考：`relaykit/relayconvert/testdata/golden/response/*.golden.json`
+## 渠道压力分析方法学（2026-12-17 Qwen4-35B 五渠道实测）
+
+压测/滞留分析的标准 SQL 与判据（logs.other 的 frt=首包毫秒，unix 秒时间戳）：
+
+1. **逐渠道压力画像**（窗口内 reqs/token 吞吐/frt p50·p90/max/err）：
+   `substring(other from '"frt":([0-9]+)')::bigint` 提取首包；err 用 `type=5` 计数。
+2. **并发 vs 首包相关曲线**：相关子查询重建并发在途
+   （`start_ts <= q.start_ts + q.use_time AND end_ts >= q.start_ts` 的同渠道重叠数），
+   按 inflight 分桶出 frt p50/p90——实证 35B×Pro6000D 并发 1→18 首包 p90 仅 3.7→8.7s（平缓）。
+3. **无首包行单独计数**（frt IS NULL）：= 挂起/中止从未回首包的请求，完成日志统计会低估它们。
+4. **并发度建议法**：取 p90 首包仍 < 客户端看门狗(90s) 的最大并发；给排队留余量
+   （并发包 queue 深度 = min(ratio×limit, cap)）。实测 Qwen4-35B/Pro6000D 单点 8 合理，
+   SGLang+RadixAttention 命中率高的场景 16-18 仍平缓。
+5. **上游引擎识别**：GET /v1/models 的 `owned_by` 字段（sglang/vllm）与 `max_model_len`；
+   SGLang 自带 RadixAttention（前缀命中率高的长上下文会话首包极快），/metrics 默认不暴露。

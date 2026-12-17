@@ -177,3 +177,25 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:3000/api/data/self"
 2. **DB 令牌/渠道名**：面板行主体应与 tokens.name / channels.name 对上（feed 已存 tokenName/channelName）。
 3. **上游连接**：宿主 `ss -tn state established | grep <上游端口>`——处理中但无 ESTABLISHED = 上游已断、
    网关还在等（客户端断开不熔断上游流，STREAMING_TIMEOUT 内一直挂着，这是当前已知行为）。
+
+## §N 面板/前端改动的交付验证协议（2026-12-17 并发页多轮返工教训）
+
+单测绿 + 部署成功 ≠ 交付。面板改动必须完成「真启动 + 亲眼看 + 截图」三步才算用户层交付：
+
+1. **真启动**：本地或 devcontainer 起一个真实网关实例（SQLite 全新卷即可，root 走首次向导自设
+   ——**本地私有实例凭据自管，不涉及共享凭据**）。注意网关薄镜像无 ENTRYPOINT 时需显式
+   `/new-api --log-dir /app/logs`（缺日志卷+参数会**静默 exit 0 零日志**，pitfall #23 同源）。
+2. **造真流量**：管理 API 建渠道（base_url 指向慢上游桩）+ 令牌；慢桩用 node http 挂 25s 再回首包
+   （进程须脱离 shell 存活：容器化或独立启动，Git Bash 作业随 shell 重置死亡）。
+3. **亲眼看**：浏览器 MCP 打开目标页，覆盖默认视图/切换视图/空态三态截图。
+
+### 共享凭据/配置修改协议（ai_admin 密码事故教训）
+
+- 修改任何**多人共享**环境的凭据/配置，动手前必须向用户报备取得同意；改前备份原值。
+- 还原后必须实测验证（如 curl login）并等待缓存同步窗口（SYNC_FREQUENCY，默认 60s）——
+  还原后立刻让用户重试仍会失败（用户缓存），要先自证再交回。
+
+### 面板数据真实性对账
+
+见上节「面板数据真实性对账」——三方对账（Redis 活租约 × DB 令牌名 × 上游 ESTABLISHED）能一次
+分辨"假数据"与"真滞留"。时区怀疑一律先跑 容器 date vs 宿主 date（本栈 TZ=Asia/Shanghai 双侧对齐）。
