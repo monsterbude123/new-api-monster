@@ -107,6 +107,14 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
             icon: ListTodo,
           },
+          {
+            // 并发监控按产品要求归入常规导航；条目仍仅对管理员可见
+            //（requiredRole 保留），后端 AdminAuth + ConcurrencyRead 不变。
+            title: t('Concurrency'),
+            url: '/concurrency',
+            icon: Gauge,
+            requiredRole: ROLE.ADMIN,
+          },
         ],
       },
       {
@@ -158,12 +166,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Subscriptions'),
             url: '/subscriptions',
             icon: CreditCard,
-          },
-          {
-            title: t('Concurrency'),
-            url: '/concurrency',
-            icon: Gauge,
-            requiredRole: ROLE.ADMIN,
           },
           {
             title: t('System Info'),

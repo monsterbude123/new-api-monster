@@ -29,10 +29,12 @@ import {
 import { cn } from '@/lib/utils'
 
 import {
+  deriveAvgQueueWait,
   deriveKpi,
   deriveWindowKpi,
   type ConcurrencyScopeSnapshot,
   type ConcurrencyTrendPoint,
+  type QueueFeedEntry,
 } from '../lib/concurrency-transform'
 
 interface KpiCardsProps {
@@ -45,6 +47,11 @@ interface KpiCardsProps {
    * peak-queued from the history points.
    */
   queued?: number
+  /**
+   * Live queue-feed ring: the source for the avg-queue-wait tile (the
+   * panel's own domain metric — global efficiency lives on the dashboard).
+   */
+  queueFeed?: QueueFeedEntry[]
   /**
    * Non-null selects the historical-window tile set derived from these
    * points (peak / mean / rejected / active share); null keeps the live
@@ -111,6 +118,7 @@ export function KpiCards({
   loading,
   error,
   queued,
+  queueFeed,
   windowPoints,
   windowLoading,
 }: KpiCardsProps) {
@@ -183,6 +191,9 @@ export function KpiCards({
 
   const kpi = deriveKpi(scopes)
   const utilisationPct = Math.round(kpi.avgUtilization * 100)
+  // 面板独有域指标：排队等待（用户感知首包 = 这里 + 概览的 TTFT）；
+  // 环里没有已完成样本时不渲染，避免伪造 0s。
+  const avgQueueWait = deriveAvgQueueWait(queueFeed)
 
   return (
     <Card className='shrink-0'>
@@ -260,6 +271,22 @@ export function KpiCards({
           }
           loading={loading}
         />
+        {/* 面板独有域指标：排队等待（用户感知首包 = 这里 + 概览的 TTFT）。 */}
+        {avgQueueWait !== null && (
+          <GaugeMetric
+            icon={<Hourglass className='text-accent-1 size-4' />}
+            label={t('Avg queue wait')}
+            value={`${avgQueueWait.toFixed(1)}s`}
+            description={t(
+              'Mean time a finished request spent waiting in the bounded queue (recent feed).'
+            )}
+            tone={
+              avgQueueWait > 1
+                ? 'bg-warning/10 text-foreground rounded-md'
+                : undefined
+            }
+          />
+        )}
         {error ? (
           <span className='text-destructive text-xs'>
             {t('Failed to load')}

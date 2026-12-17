@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Gauge, HeartPulse, Timer } from 'lucide-react'
+import { Activity, Gauge, HeartPulse, Timer, Zap } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -73,7 +73,9 @@ export function PerformanceHealthPanel() {
       </div>
 
       <div className='space-y-3 p-4 sm:p-5'>
-        <div className='grid grid-cols-3 gap-2'>
+        {/* 网关请求处理效率五表盘：relay 口径（任务样本已被 kind 分离排除）。
+            成功率的分母不含本地并发拒绝（那部分在并发面板呈现）。 */}
+        <div className='grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5'>
           <MetricCell
             icon={HeartPulse}
             label={t('Success rate')}
@@ -97,6 +99,24 @@ export function PerformanceHealthPanel() {
             value={formatThroughput(summary?.avg_tps ?? 0)}
             loading={loading}
             tone='info'
+          />
+          <MetricCell
+            icon={Activity}
+            label={t('Req/min')}
+            value={
+              Number.isFinite(summary?.rpm) && (summary?.rpm ?? 0) > 0
+                ? `${summary?.rpm.toFixed(1)}/min`
+                : '—'
+            }
+            loading={loading}
+            tone='info'
+          />
+          <MetricCell
+            icon={Zap}
+            label={t('First token (TTFT)')}
+            value={formatLatency(summary?.avg_ttft_ms ?? 0)}
+            loading={loading}
+            tone='warning'
           />
         </div>
 

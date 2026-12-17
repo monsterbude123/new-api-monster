@@ -130,6 +130,28 @@ function isCapped(limit: number): boolean {
   return limit > 0
 }
 
+/**
+ * Mean time a FINISHED request spent waiting in the bounded queue, over the
+ * feed ring (seconds, one decimal). Rows that never started carry no queue
+ * wait (they may still be waiting) and rows still running are excluded —
+ * the number only settles when requests complete. Null when the ring holds
+ * no finished-with-start samples, so the tile can show a dash instead of a
+ * fabricated 0s.
+ */
+export function deriveAvgQueueWait(
+  entries: QueueFeedEntry[] | undefined
+): number | null {
+  const samples = (entries ?? []).filter(
+    (e) => e.startedAt > 0 && e.endedAt > 0 && e.startedAt >= e.enqueuedAt
+  )
+  if (samples.length === 0) return null
+  const totalMs = samples.reduce(
+    (sum, e) => sum + (e.startedAt - e.enqueuedAt),
+    0
+  )
+  return Math.round((totalMs / samples.length / 1000) * 10) / 10
+}
+
 export function deriveKpi(scopes: ConcurrencyScopeSnapshot[]): ConcurrencyKpi {
   if (scopes.length === 0) {
     return {

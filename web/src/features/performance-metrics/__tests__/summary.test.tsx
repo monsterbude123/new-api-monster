@@ -208,7 +208,9 @@ describe('server performance summaries', () => {
         <PerformanceHealthPanel />
       </QueryClientProvider>
     )
-    expect(screen.getAllByText('—')).toHaveLength(3)
+    // Five efficiency tiles (success / latency / throughput / req/min / TTFT)
+    // all stay unknown instead of inventing zeros for an empty summary.
+    expect(screen.getAllByText('—')).toHaveLength(5)
     expect(screen.queryByText('0.00%')).not.toBeInTheDocument()
   })
 })

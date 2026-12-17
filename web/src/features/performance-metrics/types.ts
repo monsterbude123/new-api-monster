@@ -20,6 +20,10 @@ export type PerformanceSummary = {
   avg_latency_ms: number
   success_rate: number
   avg_tps: number
+  /** Requests per minute over the queried window (backend derives it from the window length). */
+  rpm?: number
+  /** Mean time-to-first-stream-chunk; 0/absent = no streaming traffic in the window. */
+  avg_ttft_ms?: number
 }
 
 export type PerformanceSeriesPoint = {
