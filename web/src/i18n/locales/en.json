@@ -7955,6 +7955,15 @@
     "© 2025 Your Company. All rights reserved.": "© 2025 Your Company. All rights reserved.",
     "、": ", ",
     "，": ", ",
-    "，and ": ", and "
+    "，and ": ", and ",
+    "Request queue feed": "Request queue feed",
+    "Queue settings": "Queue settings",
+    "Processing": "Processing",
+    "Finished": "Finished",
+    "Rejected": "Rejected",
+    "Enqueued": "Enqueued",
+    "Started at": "Started at",
+    "Ended at": "Ended at",
+    "Chart": "Chart"
   }
 }

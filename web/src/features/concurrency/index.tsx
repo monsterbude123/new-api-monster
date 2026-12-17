@@ -1,6 +1,6 @@
 import { BucketsCard } from './components/buckets-card'
 import { KpiCards } from './components/kpi-cards'
-import { QueueSettingsCard } from './components/queue-settings-card'
+import { QueueFeedCard } from './components/queue-feed-card'
 import { RoutingHealthCard } from './components/routing-health-card'
 import { TrendCard } from './components/trend-card'
 import { VerdictBand } from './components/verdict-band'
@@ -89,7 +89,9 @@ export function ConcurrencyAdminPage() {
         />
 
         <div className='grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-2'>
-          <QueueSettingsCard />
+          {/* The queue feed replaced the always-visible settings card: the
+              bounded-queue settings live behind the card's gear drawer. */}
+          <QueueFeedCard entries={snapshot?.queueFeed} />
 
           <TrendCard
             isLive={isLive}

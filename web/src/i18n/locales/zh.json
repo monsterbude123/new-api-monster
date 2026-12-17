@@ -7955,6 +7955,15 @@
     "© 2025 Your Company. All rights reserved.": "© 2025 您的公司。保留所有权利。",
     "、": "、",
     "，": "，",
-    "，and ": "，并"
+    "，and ": "，并",
+    "Request queue feed": "请求队列播报",
+    "Queue settings": "队列设置",
+    "Processing": "处理中",
+    "Finished": "已结束",
+    "Rejected": "已拒绝",
+    "Enqueued": "入队",
+    "Started at": "开始处理",
+    "Ended at": "响应结束",
+    "Chart": "图线"
   }
 }

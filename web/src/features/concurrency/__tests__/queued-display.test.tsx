@@ -78,7 +78,8 @@ describe('concurrency page queued counter', () => {
 
     expect(await screen.findByText(/^Queued: 7$/)).toBeInTheDocument()
     expect(screen.getByText(/^Rejected in window: 0$/)).toBeInTheDocument()
-    expect(await screen.findByText('Bounded wait queue')).toBeInTheDocument()
+    // The queue feed card replaced the always-visible settings card.
+    expect(await screen.findByText('Request queue feed')).toBeInTheDocument()
   })
 
   test('surfaces per-scope queue depth in the bucket table', async () => {
@@ -140,14 +141,34 @@ describe('one-screen layout contract (spec §1/§2)', () => {
   test('card bodies scroll inside their cell instead of the page', () => {
     renderPage()
 
-    // The queue settings card body is the scroll area (the KPI gauge card
-    // that precedes it is a fixed one-line strip, not a scroller).
-    const queueCard = [...document.querySelectorAll('[data-slot=card]')].find(
-      (el) => el.textContent?.includes('Bounded wait queue')
+    // The queue feed card body is the scroll area (the KPI gauge card that
+    // precedes it is a fixed one-line strip, not a scroller).
+    const feedCard = [...document.querySelectorAll('[data-slot=card]')].find(
+      (el) => el.textContent?.includes('Request queue feed')
     )
-    expect(queueCard).not.toBeUndefined()
-    const body = queueCard?.querySelector('[data-slot=card-content]')
+    expect(feedCard).not.toBeUndefined()
+    const body = feedCard?.querySelector('[data-slot=card-content]')
     expect(body).not.toBeNull()
-    expect(body).toHaveClass('min-h-0', 'overflow-y-auto')
+    expect(body).toHaveClass('min-h-0', 'flex-1', 'flex-col', 'overflow-hidden')
+    // The feed list itself is the scroller inside that body.
+    const list = feedCard?.querySelector('.overflow-y-auto')
+    expect(list).not.toBeNull()
+  })
+
+  test('the queue settings live in the gear-triggered drawer', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    // Closed by default: the settings card is not on the page.
+    expect(screen.queryByText('Bounded wait queue')).not.toBeInTheDocument()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Queue settings' })
+    )
+    // The drawer carries the original settings card (title + enable switch).
+    expect(await screen.findByText('Bounded wait queue')).toBeInTheDocument()
+    expect(
+      screen.getByRole('switch', { name: 'Enable queueing' })
+    ).toBeInTheDocument()
   })
 })

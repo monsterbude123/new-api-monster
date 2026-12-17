@@ -120,6 +120,12 @@ func ConcurrencyMiddleware() gin.HandlerFunc {
 		// 采集载体是跨层共享的分段耗时载体（relay/common.RequestTiming）：
 		// 排队等待是最早的一段埋点，必须在拿到槽位之前就写进去。
 		timing := relaycommon.RequestTimingOf(c)
+		// 请求级生命周期入环（admin 队列播报）：入队 → 开始处理 → 响应结束。
+		// 结局默认 done；各拒绝/断开路径在 return 前改写 feedOutcome，由
+		// 末尾的 defer 统一盖章（MarkEnded 幂等）。
+		feedEntry := concurrency.DefaultQueueFeed().Enter(scopes, subject.tokenID, subject.userID, subject.model)
+		feedOutcome := "done"
+		defer concurrency.DefaultQueueFeed().MarkEnded(feedEntry, feedOutcome)
 		release, err := l.AcquireBatch(scopes)
 		if err != nil {
 			// 活跃槽位已满：进入网关内的有界等待队列。排队关闭、排队深度系数
@@ -132,6 +138,7 @@ func ConcurrencyMiddleware() gin.HandlerFunc {
 			maxWait := setting.GetConcurrencyQueueMaxWait()
 			if !setting.GetConcurrencyQueueEnabled() || ratio <= 0 || maxWait <= 0 {
 				// 排队关闭：即时拒绝，保持 CNT-01 逐字文案（06 的①来源）。
+				feedOutcome = "queue_disabled"
 				timing.SetQueueWait(time.Since(queuedAt))
 				logConcurrencyRejection(c, concurrencyRejectReasonQueueDisabled, 0, subject, ratio, depthCap, maxWait)
 				rejectConcurrency(c, concurrencyExceededMessage)
@@ -142,14 +149,15 @@ func ConcurrencyMiddleware() gin.HandlerFunc {
 			leave, ok := concurrency.DefaultWaitQueue().TryEnter(scopes, ratio, depthCap)
 			if !ok {
 				// 队列满：429 + Retry-After，message 单独可区分（06 的③来源）。
+				feedOutcome = "queue_full"
 				timing.SetQueueWait(time.Since(queuedAt))
 				logConcurrencyRejection(c, concurrencyRejectReasonQueueFull, 0, subject, ratio, depthCap, maxWait)
 				rejectConcurrency(c, concurrencyQueueFullMessage)
 				return
 			}
 			// defer 是 LIFO：leave 先注册 → 最后执行，所以请求结束时先释放
-			// 活跃槽位（queuedRelease），再归还排队位，不存在"槽位已空、排队
-			// 位还在" 的错位窗口。
+			// 活跃槽位（queuedRelease），再归还排队位，不存在"槽位已空、排队位
+			// 还在" 的错位窗口。
 			defer leave()
 
 			queuedRelease, outcome := waitForConcurrencySlot(c.Request.Context(), l, scopes, time.Now().Add(maxWait))
@@ -158,23 +166,31 @@ func ConcurrencyMiddleware() gin.HandlerFunc {
 				// 共用等待超时 message（06 的②来源；断开时客户端已不在，无需再分），
 				// 但日志里必须分得清——"排满 10 秒被拒"和"客户端自己走了"是两种
 				// 完全不同的运营结论。
+				feedOutcome = "timeout"
+				if outcome == concurrencyWaitClientGone {
+					feedOutcome = "client_gone"
+				}
 				waited := time.Since(queuedAt)
-				timing.SetQueueWait(waited)
 				reason := concurrencyRejectReasonQueueTimeout
 				if outcome == concurrencyWaitClientGone {
 					reason = concurrencyRejectReasonClientGone
 				}
+				timing.SetQueueWait(waited)
 				logConcurrencyRejection(c, reason, waited, subject, ratio, depthCap, maxWait)
 				rejectConcurrency(c, concurrencyQueueTimeoutMessage)
 				return
 			}
 			timing.SetQueueWait(time.Since(queuedAt))
 			defer queuedRelease()
+			// 开始处理 = 拿到并发槽位（进入 relay）。
+			concurrency.DefaultQueueFeed().MarkStarted(feedEntry)
 
 			c.Next()
 			return
 		}
 		defer release()
+		// 开始处理 = 拿到并发槽位（免排队直进）。
+		concurrency.DefaultQueueFeed().MarkStarted(feedEntry)
 
 		c.Next()
 	}

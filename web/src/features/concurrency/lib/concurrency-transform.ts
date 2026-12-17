@@ -82,6 +82,29 @@ export interface ConcurrencySnapshot {
    */
   queued?: number
   degraded: ConcurrencyDegradedStatus
+  /**
+   * Rolling window (last 50) of per-request gate lifecycles — 入队 → 开始
+   * 处理 → 响应结束 — for the admin ticker. Optional so an older backend
+   * without the feed still renders.
+   */
+  queueFeed?: QueueFeedEntry[]
+}
+
+/** One request's gate lifecycle row for the admin queue ticker. */
+export interface QueueFeedEntry {
+  id: number
+  scope: string
+  tokenId: number
+  userId: number
+  model: string
+  /** Unix ms: the request arrived at the concurrency gate (入队). */
+  enqueuedAt: number
+  /** Unix ms: the slot was granted and the request started relaying (0 = queued). */
+  startedAt: number
+  /** Unix ms: the response finished or the request was rejected (0 = running). */
+  endedAt: number
+  /** "" while running; "done" or a rejection reason (timeout / client_gone / queue_full / queue_disabled). */
+  outcome: string
 }
 
 /** Health-tone for the visualization page (Y-5). */

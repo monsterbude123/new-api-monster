@@ -114,6 +114,9 @@ type SnapshotResponse struct {
 	// Queued is the number of requests currently waiting in the gateway's
 	// bounded wait queue (per-node state, summed over every scope).
 	Queued int `json:"queued"`
+	// QueueFeed is the rolling window (last 50) of per-request gate
+	// lifecycles — 入队 → 开始处理 → 响应结束 — for the admin ticker.
+	QueueFeed []concurrency.QueueFeedEntry `json:"queueFeed"`
 }
 
 // GetConcurrencySnapshot returns live in-flight counts for every known scope.
@@ -156,6 +159,7 @@ func GetConcurrencySnapshot(c *gin.Context) {
 		Rejections:  concurrency.RejectionCount(),
 		Degraded:    l.DegradedStatus(), // D-14 observation, read-only
 		Queued:      concurrency.DefaultWaitQueue().Total(),
+		QueueFeed:   concurrency.DefaultQueueFeed().Snapshot(),
 	})
 }
 

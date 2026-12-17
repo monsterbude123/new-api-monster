@@ -7955,6 +7955,15 @@
     "© 2025 Your Company. All rights reserved.": "© 2025 Ваша Компания. Все права защищены.",
     "、": ", ",
     "，": ", ",
-    "，and ": " и "
+    "，and ": " и ",
+    "Request queue feed": "Лента запросов очереди",
+    "Queue settings": "Настройки очереди",
+    "Processing": "Обрабатывается",
+    "Finished": "Завершено",
+    "Rejected": "Отклонено",
+    "Enqueued": "В очереди",
+    "Started at": "Начало обработки",
+    "Ended at": "Конец ответа",
+    "Chart": "График"
   }
 }
