@@ -140,7 +140,7 @@ func TestRecordTaskResultSamplesTerminalTasks(t *testing.T) {
 	RecordTaskResult(&model.Task{Status: model.TaskStatusSuccess, FinishTime: now}, nil)
 
 	assert.Equal(t, map[bucketKey]counters{
-		{model: "video-model", group: "a"}: {
+		{model: "video-model", group: "a", kind: model.PerfKindTask}: {
 			requestCount:   2,
 			successCount:   1,
 			totalLatencyMs: 180000,
@@ -162,7 +162,7 @@ func TestRecordImmediateTaskResultSamplesSuccessOnly(t *testing.T) {
 
 	merged := mergedHotBuckets()
 	require.Len(t, merged, 1)
-	got := merged[bucketKey{model: "image-model", group: "a"}]
+	got := merged[bucketKey{model: "image-model", group: "a", kind: model.PerfKindTask}]
 	assert.GreaterOrEqual(t, got.totalLatencyMs, int64(2000))
 	assert.Equal(t, counters{
 		requestCount:   1,
@@ -244,11 +244,13 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 
 			failure := &atomicBucket{}
 			failure.add(Sample{LatencyMs: 2000})
-			hotBuckets.Store(bucketKey{model: "test-model", group: "b", bucketTs: hour}, failure)
+			hotBuckets.Store(bucketKey{model: "test-model", group: "b", kind: model.PerfKindRelay, bucketTs: hour}, failure)
 			before, err := Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
 			require.NotNil(t, before.Summary)
-			assert.Equal(t, Summary{SuccessRate: 99.01, AvgLatencyMs: 1009, AvgTps: 5}, *before.Summary)
+			// Rpm over the 24h window: 101 sampled requests / 1440 minutes.
+			// AvgTtftMs: the DB rows carry 100 ttft samples averaging 100ms.
+			assert.Equal(t, Summary{SuccessRate: 99.01, AvgLatencyMs: 1009, AvgTps: 5, Rpm: 0.07, AvgTtftMs: 100}, *before.Summary)
 			assert.Equal(t, start, before.WindowStart)
 			require.Len(t, before.Series, 1)
 			assert.Equal(t, hour, before.Series[0].Ts)
@@ -310,13 +312,13 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				require.NoError(t, db.Create(&model.PerfMetric{ModelName: "history-model", Group: "a", BucketTs: hour - 3600}).Error)
 				hotFailure := &atomicBucket{}
 				hotFailure.add(Sample{})
-				hotBuckets.Store(bucketKey{model: "history-model", group: "b", bucketTs: hour + 120}, hotFailure)
+				hotBuckets.Store(bucketKey{model: "history-model", group: "b", kind: model.PerfKindRelay, bucketTs: hour + 120}, hotFailure)
 				hotSuccess := &atomicBucket{}
 				hotSuccess.add(Sample{Success: true})
-				hotBuckets.Store(bucketKey{model: "history-hot", group: "a", bucketTs: hour}, hotSuccess)
+				hotBuckets.Store(bucketKey{model: "history-hot", group: "a", kind: model.PerfKindRelay, bucketTs: hour}, hotSuccess)
 				hiddenFailure := &atomicBucket{}
 				hiddenFailure.add(Sample{})
-				hotBuckets.Store(bucketKey{model: "history-hidden", group: "inactive", bucketTs: hour}, hiddenFailure)
+				hotBuckets.Store(bucketKey{model: "history-hidden", group: "inactive", kind: model.PerfKindRelay, bucketTs: hour}, hiddenFailure)
 
 				window, err := QuerySummaryAll(24, groups)
 				require.NoError(t, err)
@@ -363,10 +365,10 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				}
 				hotExpired := &atomicBucket{}
 				hotExpired.add(Sample{Success: true})
-				hotBuckets.Store(bucketKey{model: "history-hot-expired", group: "a", bucketTs: historyStart - 3600}, hotExpired)
+				hotBuckets.Store(bucketKey{model: "history-hot-expired", group: "a", kind: model.PerfKindRelay, bucketTs: historyStart - 3600}, hotExpired)
 				hotBoundary := &atomicBucket{}
 				hotBoundary.add(Sample{Success: true})
-				hotBuckets.Store(bucketKey{model: "history-hot-boundary", group: "a", bucketTs: historyStart}, hotBoundary)
+				hotBuckets.Store(bucketKey{model: "history-hot-boundary", group: "a", kind: model.PerfKindRelay, bucketTs: historyStart}, hotBoundary)
 
 				history, err := QuerySummaryAll(24, groups, "history-boundary", "history-expired", "history-hot-expired", "history-hot-boundary")
 				require.NoError(t, err)
@@ -374,6 +376,32 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				assert.Equal(t, []SuccessRatePoint{{Ts: historyStart, SuccessRate: 100}}, history.RecentSuccessSeries["history-hot-boundary"])
 				assert.Empty(t, history.RecentSuccessSeries["history-expired"])
 				assert.Empty(t, history.RecentSuccessSeries["history-hot-expired"])
+			})
+
+			t.Run("task samples never mix into relay aggregates", func(t *testing.T) {
+				before, err := QuerySummaryAll(24, groups)
+				require.NoError(t, err)
+				require.NotNil(t, before.Summary)
+
+				// A minutes-long async task duration must not drag the global
+				// average latency / tps — the exact pollution the Kind split
+				// exists to prevent (hot path).
+				Record(Sample{Model: "test-model", Group: "a", Kind: model.PerfKindTask,
+					LatencyMs: 300 * 1000, Success: true, OutputTokens: 100, GenerationMs: 300 * 1000})
+				hot, err := QuerySummaryAll(24, groups)
+				require.NoError(t, err)
+				assert.Equal(t, before.Summary, hot.Summary, "hot task buckets stay invisible to relay readers")
+
+				flushCompletedBuckets()
+
+				// Persisted task rows are excluded by the kind='relay' read filter.
+				require.NoError(t, model.UpsertPerfMetric(&model.PerfMetric{
+					ModelName: "test-model", Group: "a", BucketTs: hour, Kind: model.PerfKindTask,
+					RequestCount: 5, SuccessCount: 5, TotalLatencyMs: 1500 * 1000,
+				}))
+				persisted, err := QuerySummaryAll(24, groups)
+				require.NoError(t, err)
+				assert.Equal(t, before.Summary, persisted.Summary, "persisted task rows stay invisible to relay readers")
 			})
 		})
 	}

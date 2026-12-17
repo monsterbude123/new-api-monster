@@ -359,6 +359,10 @@ func migrateDB() error {
 		return err
 	}
 
+	// The perf_metrics kind split widened its unique index; GORM skips
+	// rebuilding same-named indexes on some dialects, so the legacy index
+	// is dropped explicitly before AutoMigrate (idempotent, see the fn).
+	PreparePerfMetricKindMigration()
 	err := DB.AutoMigrate(
 		&Channel{},
 		&Token{},

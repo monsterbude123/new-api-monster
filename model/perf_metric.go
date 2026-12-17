@@ -3,16 +3,28 @@ package model
 import (
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // PerfMetric stores aggregated relay performance metrics for the model square.
+//
+// Kind separates the two sampling domains that must never mix in one bucket:
+// "relay" samples are per-request gateway efficiency (ms resolution), while
+// "task" samples are async job durations (second resolution, minutes long) —
+// mixing them turned the global average latency and tps into apples-and-
+// oranges numbers. Efficiency readers (summary/model square) filter
+// kind='relay'; task curves stay queryable for future UIs.
 type PerfMetric struct {
-	Id             int    `json:"id" gorm:"primaryKey"`
-	ModelName      string `json:"model_name" gorm:"size:128;uniqueIndex:idx_perf_model_group_bucket,priority:1"`
-	Group          string `json:"group" gorm:"column:group;size:64;uniqueIndex:idx_perf_model_group_bucket,priority:2"`
-	BucketTs       int64  `json:"bucket_ts" gorm:"uniqueIndex:idx_perf_model_group_bucket,priority:3;index:idx_perf_bucket_ts"`
+	Id        int    `json:"id" gorm:"primaryKey"`
+	ModelName string `json:"model_name" gorm:"size:128;uniqueIndex:idx_perf_model_group_bucket,priority:1"`
+	Group     string `json:"group" gorm:"column:group;size:64;uniqueIndex:idx_perf_model_group_bucket,priority:2"`
+	BucketTs  int64  `json:"bucket_ts" gorm:"uniqueIndex:idx_perf_model_group_bucket,priority:3;index:idx_perf_bucket_ts"`
+	// Kind is part of the uniqueness: one (model, group, hour) can carry a
+	// relay bucket AND a task bucket side by side. Legacy rows (added before
+	// the column existed) are backfilled to 'relay' by the column default.
+	Kind           string `json:"kind" gorm:"size:16;default:'relay';uniqueIndex:idx_perf_model_group_bucket,priority:4"`
 	RequestCount   int64  `json:"-" gorm:"default:0"`
 	SuccessCount   int64  `json:"-" gorm:"default:0"`
 	TotalLatencyMs int64  `json:"-" gorm:"default:0"`
@@ -26,15 +38,40 @@ func (PerfMetric) TableName() string {
 	return "perf_metrics"
 }
 
+// PreparePerfMetricKindMigration handles the one-time upgrade of the
+// perf_metrics unique index when the kind column is introduced. GORM's
+// migrator compares existing indexes by NAME and skips rebuilding them on
+// some dialects (notably SQLite), so the legacy 3-column unique index
+// (model, group, bucket) would silently survive and misdirect task-row
+// upserts into relay-row accumulation. Dropping it BEFORE AutoMigrate lets
+// the widened 4-column index (…, kind) be created; the guard keeps every
+// later boot idempotent (nothing to drop once the column exists).
+func PreparePerfMetricKindMigration() {
+	if DB == nil || DB.Migrator().HasColumn(&PerfMetric{}, "kind") {
+		return
+	}
+	if err := DB.Migrator().DropIndex(&PerfMetric{}, "idx_perf_model_group_bucket"); err != nil {
+		// The legacy index may legitimately be absent (fresh install);
+		// AutoMigrate creates the widened index either way.
+		common.SysLog(common.LogText("perf_metrics kind migration: dropping legacy unique index skipped: %s", err.Error()))
+	}
+}
+
 func UpsertPerfMetric(metric *PerfMetric) error {
 	if metric == nil || metric.RequestCount == 0 {
 		return nil
+	}
+	// Normalize before the INSERT: an empty kind would fall OUTSIDE the
+	// kind='relay' read filter and make the row invisible to every reader.
+	if metric.Kind == "" {
+		metric.Kind = PerfKindRelay
 	}
 	return DB.Clauses(clause.OnConflict{
 		Columns: []clause.Column{
 			{Name: "model_name"},
 			{Name: "group"},
 			{Name: "bucket_ts"},
+			{Name: "kind"},
 		},
 		DoUpdates: clause.Assignments(map[string]any{
 			"request_count":    gorm.Expr("perf_metrics.request_count + ?", metric.RequestCount),
@@ -51,7 +88,7 @@ func UpsertPerfMetric(metric *PerfMetric) error {
 func GetPerfMetrics(modelName string, group string, startTs int64, endTs int64) ([]PerfMetric, error) {
 	var metrics []PerfMetric
 	query := DB.Model(&PerfMetric{}).
-		Where("model_name = ? AND bucket_ts >= ? AND bucket_ts <= ?", modelName, startTs, endTs)
+		Where("model_name = ? AND kind = ? AND bucket_ts >= ? AND bucket_ts <= ?", modelName, PerfKindRelay, startTs, endTs)
 	if group != "" {
 		query = query.Where(commonGroupCol+" = ?", group)
 	}
@@ -74,6 +111,8 @@ type PerfMetricSummaryBucket struct {
 	RequestCount   int64  `json:"request_count"`
 	SuccessCount   int64  `json:"success_count"`
 	TotalLatencyMs int64  `json:"total_latency_ms"`
+	TtftSumMs      int64  `json:"ttft_sum_ms"`
+	TtftCount      int64  `json:"ttft_count"`
 	OutputTokens   int64  `json:"output_tokens"`
 	GenerationMs   int64  `json:"generation_ms"`
 }
@@ -96,11 +135,18 @@ func GetPerfMetricsSummaryAll(startTs int64, endTs int64, groups []string) ([]Pe
 	return summaries, err
 }
 
+// PerfKindRelay / PerfKindTask separate per-request gateway efficiency
+// samples from async job duration samples; efficiency readers filter relay.
+const (
+	PerfKindRelay = "relay"
+	PerfKindTask  = "task"
+)
+
 func GetPerfMetricsSummaryBucketsAll(startTs int64, endTs int64, groups []string) ([]PerfMetricSummaryBucket, error) {
 	var summaries []PerfMetricSummaryBucket
 	query := DB.Model(&PerfMetric{}).
-		Select("model_name, bucket_ts, SUM(request_count) as request_count, SUM(success_count) as success_count, SUM(total_latency_ms) as total_latency_ms, SUM(output_tokens) as output_tokens, SUM(generation_ms) as generation_ms").
-		Where("bucket_ts >= ? AND bucket_ts <= ?", startTs, endTs)
+		Select("model_name, bucket_ts, SUM(request_count) as request_count, SUM(success_count) as success_count, SUM(total_latency_ms) as total_latency_ms, SUM(ttft_sum_ms) as ttft_sum_ms, SUM(ttft_count) as ttft_count, SUM(output_tokens) as output_tokens, SUM(generation_ms) as generation_ms").
+		Where("kind = ? AND bucket_ts >= ? AND bucket_ts <= ?", PerfKindRelay, startTs, endTs)
 	if groups != nil {
 		if len(groups) == 0 {
 			return summaries, nil
@@ -124,7 +170,7 @@ func GetRecentPerfMetricSuccessBuckets(modelName string, startTs int64, endTs in
 	const hourBucket = "bucket_ts - (bucket_ts % 3600)"
 	query := DB.Model(&PerfMetric{}).
 		Select("model_name, "+hourBucket+" AS bucket_ts, SUM(request_count) AS request_count, SUM(success_count) AS success_count").
-		Where("model_name = ? AND bucket_ts >= ? AND bucket_ts <= ? AND request_count > 0", modelName, startTs, endTs)
+		Where("model_name = ? AND kind = ? AND bucket_ts >= ? AND bucket_ts <= ? AND request_count > 0", modelName, PerfKindRelay, startTs, endTs)
 	if groups != nil {
 		query = query.Where(commonGroupCol+" IN ?", groups)
 	}

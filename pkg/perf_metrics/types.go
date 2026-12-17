@@ -8,8 +8,13 @@ type Store interface {
 }
 
 type Sample struct {
-	Model        string
-	Group        string
+	Model string
+	Group string
+	// Kind separates relay samples (per-request gateway efficiency) from
+	// task samples (async job durations, seconds-to-minutes resolution).
+	// The two must never share a bucket: task durations would drag the
+	// global average latency and tps into apples-and-oranges territory.
+	Kind         string
 	LatencyMs    int64
 	TtftMs       int64
 	HasTtft      bool
@@ -32,6 +37,12 @@ type Summary struct {
 	AvgLatencyMs int64   `json:"avg_latency_ms"`
 	SuccessRate  float64 `json:"success_rate"`
 	AvgTps       float64 `json:"avg_tps"`
+	// Rpm is the request rate over the queried window (requests per minute),
+	// derived from requestCount and the window's actual length.
+	Rpm float64 `json:"rpm"`
+	// AvgTtftMs is the mean time-to-first-stream-chunk over sampled
+	// (streaming) requests; 0 when the window saw no streaming traffic.
+	AvgTtftMs int64 `json:"avg_ttft_ms"`
 }
 
 type BucketPoint struct {
@@ -88,6 +99,7 @@ type SummaryAllResult struct {
 type bucketKey struct {
 	model    string
 	group    string
+	kind     string
 	bucketTs int64
 }
 

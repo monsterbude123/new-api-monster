@@ -60,6 +60,7 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 	Record(Sample{
 		Model:        info.OriginModelName,
 		Group:        info.UsingGroup,
+		Kind:         model.PerfKindRelay,
 		LatencyMs:    latencyMs,
 		TtftMs:       ttftMs,
 		HasTtft:      hasTtft,
@@ -88,6 +89,7 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 	sample := Sample{
 		Model:   modelName,
 		Group:   task.Group,
+		Kind:    model.PerfKindTask,
 		Success: task.Status == model.TaskStatusSuccess,
 	}
 	if task.SubmitTime > 0 && endTs > task.SubmitTime {
@@ -112,6 +114,7 @@ func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.
 	sample := Sample{
 		Model:     info.OriginModelName,
 		Group:     info.UsingGroup,
+		Kind:      model.PerfKindTask,
 		LatencyMs: time.Since(info.StartTime).Milliseconds(),
 		Success:   true,
 	}
@@ -133,10 +136,14 @@ func Record(sample Sample) {
 	if sample.LatencyMs < 0 {
 		sample.LatencyMs = 0
 	}
+	if sample.Kind == "" {
+		sample.Kind = model.PerfKindRelay
+	}
 
 	key := bucketKey{
 		model:    sample.Model,
 		group:    sample.Group,
+		kind:     sample.Kind,
 		bucketTs: bucketStart(time.Now().Unix()),
 	}
 	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
@@ -175,6 +182,7 @@ func Query(params QueryParams) (QueryResult, error) {
 		mergeCounters(merged, bucketKey{
 			model:    row.ModelName,
 			group:    row.Group,
+			kind:     row.Kind,
 			bucketTs: row.BucketTs,
 		}, counters{
 			requestCount:   row.RequestCount,
@@ -189,7 +197,9 @@ func Query(params QueryParams) (QueryResult, error) {
 
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
-		if k.model != params.Model || k.bucketTs < startTs || k.bucketTs > endTs {
+		// Efficiency queries are relay-only: task buckets live side by side
+		// and must never leak into latency/tps aggregates.
+		if k.model != params.Model || k.kind != model.PerfKindRelay || k.bucketTs < startTs || k.bucketTs > endTs {
 			return true
 		}
 		if params.Group != "" && k.group != params.Group {
@@ -204,7 +214,7 @@ func Query(params QueryParams) (QueryResult, error) {
 		return true
 	})
 
-	result := buildQueryResult(params.Model, merged)
+	result := buildQueryResult(params.Model, merged, startTs, endTs)
 	result.WindowStart, result.WindowEnd = startTs, endTs
 	return result, nil
 }
@@ -252,6 +262,8 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 			requestCount:   row.RequestCount,
 			successCount:   row.SuccessCount,
 			totalLatencyMs: row.TotalLatencyMs,
+			ttftSumMs:      row.TtftSumMs,
+			ttftCount:      row.TtftCount,
 			outputTokens:   row.OutputTokens,
 			generationMs:   row.GenerationMs,
 		}
@@ -260,7 +272,9 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
-		if k.bucketTs > endTs {
+		// Global efficiency aggregates are relay-only; task durations are
+		// minutes-long and would dominate the averages.
+		if k.kind != model.PerfKindRelay || k.bucketTs > endTs {
 			return true
 		}
 		if allowedGroups != nil {
@@ -316,6 +330,8 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 		all.requestCount += total.requestCount
 		all.successCount += total.successCount
 		all.totalLatencyMs += total.totalLatencyMs
+		all.ttftSumMs += total.ttftSumMs
+		all.ttftCount += total.ttftCount
 		all.outputTokens += total.outputTokens
 		all.generationMs += total.generationMs
 		avgLatency := total.totalLatencyMs / total.requestCount
@@ -338,7 +354,7 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 	})
 
 	return SummaryAllResult{
-		Summary: summarize(all), WindowStart: startTs, WindowEnd: endTs,
+		Summary: summarize(all, startTs, endTs), WindowStart: startTs, WindowEnd: endTs,
 		Models: models, RecentSuccessSeries: recentSeries,
 	}, nil
 }
@@ -445,7 +461,7 @@ func mergeCounters(merged map[bucketKey]counters, key bucketKey, value counters)
 	merged[key] = current
 }
 
-func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResult {
+func buildQueryResult(modelName string, merged map[bucketKey]counters, startTs int64, endTs int64) QueryResult {
 	groupBuckets := map[string]map[int64]counters{}
 	modelBuckets := map[string]map[int64]counters{}
 	for key, value := range merged {
@@ -493,6 +509,8 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResu
 		all.requestCount += total.requestCount
 		all.successCount += total.successCount
 		all.totalLatencyMs += total.totalLatencyMs
+		all.ttftSumMs += total.ttftSumMs
+		all.ttftCount += total.ttftCount
 		all.outputTokens += total.outputTokens
 		all.generationMs += total.generationMs
 
@@ -517,22 +535,26 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResu
 	return QueryResult{
 		ModelName:    modelName,
 		SeriesSchema: seriesSchema,
-		Summary:      summarize(all),
+		Summary:      summarize(all, startTs, endTs),
 		Series:       modelSeries,
 		Groups:       results,
 	}
 }
 
 // summarize returns nil when nothing was sampled, so clients can show
-// "no data" instead of a fabricated 0% success rate.
-func summarize(total counters) *Summary {
+// "no data" instead of a fabricated 0% success rate. Rpm uses the window's
+// real length (the caller's clamped window, not the raw hours parameter).
+func summarize(total counters, startTs int64, endTs int64) *Summary {
 	if total.requestCount <= 0 {
 		return nil
 	}
+	windowMinutes := math.Max(1, float64(endTs-startTs)/60.0)
 	return &Summary{
 		AvgLatencyMs: avg(total.totalLatencyMs, total.requestCount),
 		SuccessRate:  math.Round(successRate(total)*100) / 100,
 		AvgTps:       math.Round(avgTps(total)*100) / 100,
+		Rpm:          math.Round(float64(total.requestCount)/windowMinutes*100) / 100,
+		AvgTtftMs:    avg(total.ttftSumMs, total.ttftCount),
 	}
 }
 
