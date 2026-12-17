@@ -15,7 +15,7 @@ import (
 func TestQueueFeedLifecycle(t *testing.T) {
 	feed := newQueueFeed()
 
-	entry := feed.Enter([]ScopeLimit{{Scope: ScopeKey("key:7:gpt-4o"), Limit: 2}}, 7, 1, "gpt-4o")
+	entry := feed.Enter([]ScopeLimit{{Scope: ScopeKey("key:7:gpt-4o"), Limit: 2}}, 7, 1, "gpt-4o", "verify-token")
 	require.EqualValues(t, 1, entry.ID, "ids are monotonic from 1")
 	require.Zero(t, entry.StartedAt, "a fresh entry has not started processing")
 	require.True(t, entry.Running(), "a fresh entry is still running")
@@ -24,13 +24,13 @@ func TestQueueFeedLifecycle(t *testing.T) {
 	require.NotZero(t, entry.StartedAt, "started stamps the processing time")
 	require.True(t, entry.Running(), "started-but-not-ended still occupies the gate")
 
-	feed.MarkEnded(entry, "done")
+	feed.MarkEnded(entry, "done", 0, "")
 	require.False(t, entry.Running())
 	require.Equal(t, "done", entry.Outcome)
 
 	// Idempotency: late stamps cannot overwrite the lifecycle.
 	feed.MarkStarted(entry)
-	feed.MarkEnded(entry, "timeout")
+	feed.MarkEnded(entry, "timeout", 0, "")
 	rows := feed.Snapshot()
 	require.Len(t, rows, 1)
 	assert.Zero(t, rows[0].EndedAt-entry.StartedAt, " stamps are frozen at the first end")
@@ -40,8 +40,8 @@ func TestQueueFeedLifecycle(t *testing.T) {
 func TestQueueFeedCapEvictsOldest(t *testing.T) {
 	feed := newQueueFeed()
 	for range queueFeedCapacity + 10 {
-		e := feed.Enter(nil, 1, 1, "m")
-		feed.MarkEnded(e, "done")
+		e := feed.Enter(nil, 1, 1, "m", "")
+		feed.MarkEnded(e, "done", 0, "")
 	}
 
 	rows := feed.Snapshot()
@@ -61,9 +61,9 @@ func TestQueueFeedConcurrentWriters(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range perWriter {
-				e := feed.Enter([]ScopeLimit{{Scope: ScopeKey("key:1:m"), Limit: 0}}, 1, 1, "m")
+				e := feed.Enter([]ScopeLimit{{Scope: ScopeKey("key:1:m"), Limit: 0}}, 1, 1, "m", "")
 				feed.MarkStarted(e)
-				feed.MarkEnded(e, "done")
+				feed.MarkEnded(e, "done", 0, "")
 			}
 		}()
 	}

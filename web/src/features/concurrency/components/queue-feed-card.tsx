@@ -23,6 +23,14 @@ import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   Sheet,
   SheetContent,
@@ -92,6 +100,11 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const entries = props.entries ?? []
+  // 筛选维度：全部 | 模型 | 密钥名称 | 渠道；关键字做包含匹配（大小写不敏感）。
+  const [filterField, setFilterField] = useState<
+    'all' | 'model' | 'token' | 'channel'
+  >('all')
+  const [filterValue, setFilterValue] = useState('')
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), TICK_MS)
@@ -99,6 +112,25 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
   }, [])
 
   const runningCount = entries.filter((entry) => entry.endedAt === 0).length
+  const keyword = filterValue.trim().toLowerCase()
+  const filtered =
+    keyword === ''
+      ? entries
+      : entries.filter((entry) => {
+          if (filterField === 'model') {
+            return entry.model.toLowerCase().includes(keyword)
+          }
+          if (filterField === 'token') {
+            return entry.tokenName.toLowerCase().includes(keyword)
+          }
+          if (filterField === 'channel') {
+            return (
+              entry.channelName.toLowerCase().includes(keyword) ||
+              String(entry.channelId).includes(keyword)
+            )
+          }
+          return true
+        })
 
   return (
     <>
@@ -118,25 +150,64 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
               {t('Queued')}+{t('Processing')}: {runningCount}
             </Badge>
           </div>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  className='text-muted-foreground gap-1.5'
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  <Settings2 className='size-4' />
-                  {t('Queue settings')}
-                </Button>
+          <div className='flex flex-wrap items-center gap-2'>
+            {/* 按维度筛选（全部/模型/密钥名称/渠道），关键字包含匹配。 */}
+            <Select
+              items={[
+                { value: 'all', label: t('All') },
+                { value: 'model', label: t('Model') },
+                { value: 'token', label: t('Token Name') },
+                { value: 'channel', label: t('Channel') },
+              ]}
+              value={filterField}
+              onValueChange={(v) =>
+                v !== null && setFilterField(v as typeof filterField)
               }
+            >
+              <SelectTrigger className='h-8 w-32 text-xs'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {filterField === 'all' && (
+                  <SelectItem value='all'>{t('All')}</SelectItem>
+                )}
+                {filterField === 'model' && (
+                  <SelectItem value='model'>{t('Model')}</SelectItem>
+                )}
+                {filterField === 'token' && (
+                  <SelectItem value='token'>{t('Token Name')}</SelectItem>
+                )}
+                {filterField === 'channel' && (
+                  <SelectItem value='channel'>{t('Channel')}</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            <Input
+              value={filterValue}
+              onChange={(e) => setFilterValue(e.target.value)}
+              placeholder={t('Filter')}
+              className='h-8 w-40 text-xs'
             />
-            <TooltipContent>{t('Queue settings')}</TooltipContent>
-          </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='text-muted-foreground gap-1.5'
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    <Settings2 className='size-4' />
+                    {t('Queue settings')}
+                  </Button>
+                }
+              />
+              <TooltipContent>{t('Queue settings')}</TooltipContent>
+            </Tooltip>
+          </div>
         </CardHeader>
         <CardContent className='flex min-h-0 flex-1 flex-col overflow-hidden'>
-          <QueueFeedList entries={entries} now={now} />
+          <QueueFeedList entries={filtered} now={now} />
         </CardContent>
       </Card>
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -209,14 +280,22 @@ export function QueueFeedList(props: {
             >
               {label}
             </Badge>
-            <span className='text-muted-foreground font-mono text-[11px]'>
-              {entry.scope}
+            {/* 密钥名称为主体；scope 串降级为 hover title（信息噪音）。 */}
+            <span
+              title={`${entry.scope} · ${entry.model}`}
+              className='text-foreground max-w-44 truncate font-medium'
+            >
+              {entry.tokenName || `Key #${entry.tokenId}`}
             </span>
-            {entry.model !== '*' && entry.model !== '' && (
-              <span className='text-muted-foreground/80 font-mono text-[11px]'>
-                {entry.model}
-              </span>
-            )}
+            <span className='text-muted-foreground/80 font-mono text-[11px]'>
+              {entry.model !== '*' && entry.model !== '' ? entry.model : ''}
+            </span>
+            {/* 渠道在准入时刻尚未确定：结束时盖章，未派发显示 —。 */}
+            <span className='text-muted-foreground/80 flex items-center gap-1'>
+              {t('Channel')}:{' '}
+              {entry.channelName ||
+                (entry.channelId > 0 ? `#${entry.channelId}` : '—')}
+            </span>
             <span className='text-muted-foreground ml-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums'>
               <span title={t('Enqueued')}>
                 {t('Enqueued')} {formatClock(entry.enqueuedAt)}

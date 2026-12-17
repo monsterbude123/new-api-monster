@@ -123,9 +123,9 @@ func ConcurrencyMiddleware() gin.HandlerFunc {
 		// 请求级生命周期入环（admin 队列播报）：入队 → 开始处理 → 响应结束。
 		// 结局默认 done；各拒绝/断开路径在 return 前改写 feedOutcome，由
 		// 末尾的 defer 统一盖章（MarkEnded 幂等）。
-		feedEntry := concurrency.DefaultQueueFeed().Enter(scopes, subject.tokenID, subject.userID, subject.model)
+		feedEntry := concurrency.DefaultQueueFeed().Enter(scopes, subject.tokenID, subject.userID, subject.model, c.GetString("token_name"))
 		feedOutcome := "done"
-		defer concurrency.DefaultQueueFeed().MarkEnded(feedEntry, feedOutcome)
+		defer func() { concurrency.DefaultQueueFeed().MarkEnded(feedEntry, feedOutcome, c.GetInt("channel_id"), c.GetString("channel_name")) }()
 		release, err := l.AcquireBatch(scopes)
 		if err != nil {
 			// 活跃槽位已满：进入网关内的有界等待队列。排队关闭、排队深度系数

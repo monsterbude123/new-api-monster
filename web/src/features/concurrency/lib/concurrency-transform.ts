@@ -94,6 +94,8 @@ export interface ConcurrencySnapshot {
 export interface QueueFeedEntry {
   id: number
   scope: string
+  /** Display name of the API key (token name resolved at the gate). */
+  tokenName: string
   tokenId: number
   userId: number
   model: string
@@ -101,6 +103,12 @@ export interface QueueFeedEntry {
   enqueuedAt: number
   /** Unix ms: the slot was granted and the request started relaying (0 = queued). */
   startedAt: number
+  /**
+   * Channel identity stamped at END time — the channel is chosen during the
+   * relay, never at the gate (0/empty for rows that never dispatched).
+   */
+  channelId: number
+  channelName: string
   /** Unix ms: the response finished or the request was rejected (0 = running). */
   endedAt: number
   /** "" while running; "done" or a rejection reason (timeout / client_gone / queue_full / queue_disabled). */

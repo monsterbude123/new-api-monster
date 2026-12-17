@@ -101,7 +101,7 @@ describe('concurrency page queued counter', () => {
     const user = userEvent.setup()
 
     await screen.findByText(/^Queued: 7$/)
-    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getAllByRole('combobox')[0])
     await user.click(await screen.findByRole('option', { name: 'Last hour' }))
 
     expect(screen.queryByText(/^Queued:/)).not.toBeInTheDocument()
