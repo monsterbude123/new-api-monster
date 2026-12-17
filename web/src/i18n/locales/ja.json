@@ -7964,6 +7964,7 @@
     "Enqueued": "エンキュー",
     "Started at": "処理開始",
     "Ended at": "応答終了",
-    "Chart": "チャート"
+    "Chart": "チャート",
+    "Stuck": "滞留"
   }
 }

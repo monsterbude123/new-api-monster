@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { QueueFeedEntry } from '../../lib/concurrency-transform'
@@ -64,18 +64,30 @@ describe('QueueFeedCard', () => {
     vi.useRealTimers()
   })
 
-  test('broadcasts rows newest-first with the three lifecycle timestamps', () => {
+  test('defaults to stuck rows and shows settled rows after switching to All', () => {
     render(<QueueFeedCard entries={ENTRIES} />)
 
-    // Newest (still processing) first; the finished one below.
-    expect(screen.getAllByText('Processing').length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/Started at/).length).toBe(2)
-    expect(screen.getAllByText(/Ended at/).length).toBe(2)
-    // The finished row shows its processing duration (ended 28s after start).
-    expect(screen.getByText('(28s)')).toBeInTheDocument()
+    // Stuck (default): only the processing row; the finished one is hidden.
+    expect(screen.getByText('Processing')).toBeInTheDocument()
+    expect(screen.queryByText('Finished')).not.toBeInTheDocument()
     // The processing row counts its relay time live from the ticker
     // (started 4s before the faked now).
     expect(screen.getByText('4s')).toBeInTheDocument()
+    expect(screen.queryByText('(28s)')).not.toBeInTheDocument()
+  })
+
+  test('shows settled rows after switching to the All chip', () => {
+    render(<QueueFeedCard entries={ENTRIES} />)
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    })
+
+    // 全部视图：已结束的行回到列表（ended 28s after start）。
+    expect(screen.getByText('Finished')).toBeInTheDocument()
+    expect(screen.getByText('(28s)')).toBeInTheDocument()
+    // 滞留中的行也保留（全部 = 滞留 + 已结束）。
+    expect(screen.getByText('Processing')).toBeInTheDocument()
   })
 
   test('marks queued rows with their live wait', () => {

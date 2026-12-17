@@ -105,6 +105,8 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
     'all' | 'model' | 'token' | 'channel'
   >('all')
   const [filterValue, setFilterValue] = useState('')
+  // 滞留中（默认）/ 全部：滞留视图只保留还在排队/处理中的请求。
+  const [statusMode, setStatusMode] = useState<'stuck' | 'all'>('stuck')
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), TICK_MS)
@@ -113,24 +115,33 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
 
   const runningCount = entries.filter((entry) => entry.endedAt === 0).length
   const keyword = filterValue.trim().toLowerCase()
-  const filtered =
-    keyword === ''
-      ? entries
-      : entries.filter((entry) => {
-          if (filterField === 'model') {
-            return entry.model.toLowerCase().includes(keyword)
-          }
-          if (filterField === 'token') {
-            return entry.tokenName.toLowerCase().includes(keyword)
-          }
-          if (filterField === 'channel') {
-            return (
-              entry.channelName.toLowerCase().includes(keyword) ||
-              String(entry.channelId).includes(keyword)
-            )
-          }
-          return true
-        })
+  const liveElapsed = (entry: QueueFeedEntry) =>
+    now - (entry.startedAt > 0 ? entry.startedAt : entry.enqueuedAt)
+  const matchKeyword = (entry: QueueFeedEntry) => {
+    if (keyword === '') return true
+    if (filterField === 'model') {
+      return entry.model.toLowerCase().includes(keyword)
+    }
+    if (filterField === 'token') {
+      return entry.tokenName.toLowerCase().includes(keyword)
+    }
+    if (filterField === 'channel') {
+      return (
+        entry.channelName.toLowerCase().includes(keyword) ||
+        String(entry.channelId).includes(keyword)
+      )
+    }
+    return true
+  }
+  // 滞留视图（默认）：只保留还在排队/处理中的请求，最久滞留置顶。
+  // 全部视图：追加已结束的行（按入队倒序）。
+  const stuck = entries
+    .filter((entry) => entry.endedAt === 0 && matchKeyword(entry))
+    .sort((a, b) => liveElapsed(b) - liveElapsed(a))
+  const settled = entries
+    .filter((entry) => entry.endedAt !== 0 && matchKeyword(entry))
+    .sort((a, b) => b.enqueuedAt - a.enqueuedAt)
+  const rows = statusMode === 'stuck' ? stuck : [...stuck, ...settled]
 
   return (
     <>
@@ -149,6 +160,25 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
             >
               {t('Queued')}+{t('Processing')}: {runningCount}
             </Badge>
+          </div>
+          {/* 滞留中（默认）/ 全部 状态切换。 */}
+          <div className='border-border/60 flex items-center overflow-hidden rounded-md border'>
+            <Button
+              variant={statusMode === 'stuck' ? 'secondary' : 'ghost'}
+              size='sm'
+              className='h-7 px-2 text-xs'
+              onClick={() => setStatusMode('stuck')}
+            >
+              {t('Stuck')}
+            </Button>
+            <Button
+              variant={statusMode === 'all' ? 'secondary' : 'ghost'}
+              size='sm'
+              className='h-7 px-2 text-xs'
+              onClick={() => setStatusMode('all')}
+            >
+              {t('All')}
+            </Button>
           </div>
           <div className='flex flex-wrap items-center gap-2'>
             {/* 按维度筛选（全部/模型/密钥名称/渠道），关键字包含匹配。 */}
@@ -207,7 +237,15 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
           </div>
         </CardHeader>
         <CardContent className='flex min-h-0 flex-1 flex-col overflow-hidden'>
-          <QueueFeedList entries={filtered} now={now} />
+          <QueueFeedList
+            entries={rows}
+            now={now}
+            emptyMessage={
+              statusMode === 'stuck'
+                ? t('No stuck requests right now.')
+                : t('No requests have passed the concurrency gate yet.')
+            }
+          />
         </CardContent>
       </Card>
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -226,9 +264,12 @@ export function QueueFeedCard(props: { entries?: QueueFeedEntry[] }) {
 export function QueueFeedList(props: {
   entries: QueueFeedEntry[]
   now: number
+  emptyMessage?: string
 }) {
   const { t } = useTranslation()
   const rows = [...props.entries].reverse() // newest first for the ticker
+  const emptyMessage =
+    props.emptyMessage ?? t('No requests have passed the concurrency gate yet.')
 
   // The scroll container renders in BOTH branches so the card's height
   // contract (body scrolls, page never) holds when the feed is empty too.
@@ -236,7 +277,7 @@ export function QueueFeedList(props: {
     <div className='flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto'>
       {rows.length === 0 ? (
         <p className='text-muted-foreground py-8 text-center text-xs'>
-          {t('No requests have passed the concurrency gate yet.')}
+          {emptyMessage}
         </p>
       ) : null}
       {rows.map((entry) => {

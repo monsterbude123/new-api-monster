@@ -7964,6 +7964,7 @@
     "Enqueued": "Mis en file",
     "Started at": "Début du traitement",
     "Ended at": "Fin de la réponse",
-    "Chart": "Graphique"
+    "Chart": "Graphique",
+    "Stuck": "Bloqué"
   }
 }
