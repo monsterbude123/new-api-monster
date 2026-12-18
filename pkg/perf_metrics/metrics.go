@@ -190,6 +190,8 @@ func Query(params QueryParams) (QueryResult, error) {
 			totalLatencyMs: row.TotalLatencyMs,
 			ttftSumMs:      row.TtftSumMs,
 			ttftCount:      row.TtftCount,
+			streamGenMs:    row.StreamGenMs,
+			streamOutTok:   row.StreamOutTok,
 			outputTokens:   row.OutputTokens,
 			generationMs:   row.GenerationMs,
 		})
@@ -264,6 +266,8 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 			totalLatencyMs: row.TotalLatencyMs,
 			ttftSumMs:      row.TtftSumMs,
 			ttftCount:      row.TtftCount,
+			streamGenMs:    row.StreamGenMs,
+			streamOutTok:   row.StreamOutTok,
 			outputTokens:   row.OutputTokens,
 			generationMs:   row.GenerationMs,
 		}
@@ -332,6 +336,8 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 		all.totalLatencyMs += total.totalLatencyMs
 		all.ttftSumMs += total.ttftSumMs
 		all.ttftCount += total.ttftCount
+		all.streamGenMs += total.streamGenMs
+		all.streamOutTok += total.streamOutTok
 		all.outputTokens += total.outputTokens
 		all.generationMs += total.generationMs
 		avgLatency := total.totalLatencyMs / total.requestCount
@@ -369,6 +375,8 @@ func mergeModelTotals(totals map[string]counters, modelName string, value counte
 	current.totalLatencyMs += value.totalLatencyMs
 	current.ttftSumMs += value.ttftSumMs
 	current.ttftCount += value.ttftCount
+	current.streamGenMs += value.streamGenMs
+	current.streamOutTok += value.streamOutTok
 	current.outputTokens += value.outputTokens
 	current.generationMs += value.generationMs
 	totals[modelName] = current
@@ -387,6 +395,8 @@ func mergeModelBucket(modelBuckets map[string]map[int64]counters, modelName stri
 	current.totalLatencyMs += value.totalLatencyMs
 	current.ttftSumMs += value.ttftSumMs
 	current.ttftCount += value.ttftCount
+	current.streamGenMs += value.streamGenMs
+	current.streamOutTok += value.streamOutTok
 	current.outputTokens += value.outputTokens
 	current.generationMs += value.generationMs
 	modelBuckets[modelName][bucketTs] = current
@@ -456,6 +466,8 @@ func mergeCounters(merged map[bucketKey]counters, key bucketKey, value counters)
 	current.totalLatencyMs += value.totalLatencyMs
 	current.ttftSumMs += value.ttftSumMs
 	current.ttftCount += value.ttftCount
+	current.streamGenMs += value.streamGenMs
+	current.streamOutTok += value.streamOutTok
 	current.outputTokens += value.outputTokens
 	current.generationMs += value.generationMs
 	merged[key] = current
@@ -502,6 +514,8 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters, startTs i
 			total.totalLatencyMs += value.totalLatencyMs
 			total.ttftSumMs += value.ttftSumMs
 			total.ttftCount += value.ttftCount
+			total.streamGenMs += value.streamGenMs
+			total.streamOutTok += value.streamOutTok
 			total.outputTokens += value.outputTokens
 			total.generationMs += value.generationMs
 			series = append(series, bucketPoint(ts, value))
@@ -511,6 +525,8 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters, startTs i
 		all.totalLatencyMs += total.totalLatencyMs
 		all.ttftSumMs += total.ttftSumMs
 		all.ttftCount += total.ttftCount
+		all.streamGenMs += total.streamGenMs
+		all.streamOutTok += total.streamOutTok
 		all.outputTokens += total.outputTokens
 		all.generationMs += total.generationMs
 
@@ -544,17 +560,24 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters, startTs i
 // summarize returns nil when nothing was sampled, so clients can show
 // "no data" instead of a fabricated 0% success rate. Rpm uses the window's
 // real length (the caller's clamped window, not the raw hours parameter).
+// StreamTps is the industry per-stream speed (inverse TPOT): derived from
+// the streaming-only accumulators, never the mixed all-sample numbers.
 func summarize(total counters, startTs int64, endTs int64) *Summary {
 	if total.requestCount <= 0 {
 		return nil
 	}
 	windowMinutes := math.Max(1, float64(endTs-startTs)/60.0)
+	streamTps := 0.0
+	if total.streamGenMs > 0 {
+		streamTps = math.Round(float64(total.streamOutTok)/(float64(total.streamGenMs)/1000.0)*100) / 100
+	}
 	return &Summary{
 		AvgLatencyMs: avg(total.totalLatencyMs, total.requestCount),
 		SuccessRate:  math.Round(successRate(total)*100) / 100,
 		AvgTps:       math.Round(avgTps(total)*100) / 100,
 		Rpm:          math.Round(float64(total.requestCount)/windowMinutes*100) / 100,
 		AvgTtftMs:    avg(total.ttftSumMs, total.ttftCount),
+		StreamTps:    streamTps,
 	}
 }
 

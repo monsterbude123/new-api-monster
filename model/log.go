@@ -910,7 +910,7 @@ type ChannelModelThroughputBucket struct {
 func SumChannelModelThroughputBuckets(startTimestamp int64, endTimestamp int64, bucketSeconds int64, channelIDs []int) ([]ChannelModelThroughputBucket, error) {
 	bucketExpr := fmt.Sprintf("(created_at - (created_at %% %d))", bucketSeconds)
 	tx := LOG_DB.Table("logs").
-		Select("channel_id, model_name, " + bucketExpr + " bucket_start, count(*) request_count, COALESCE(sum(completion_tokens), 0) completion_tokens").
+		Select("channel_id, model_name, "+bucketExpr+" bucket_start, count(*) request_count, COALESCE(sum(completion_tokens), 0) completion_tokens").
 		Where("type = ?", LogTypeConsume).
 		Where("created_at >= ?", startTimestamp).
 		Where("created_at <= ?", endTimestamp)

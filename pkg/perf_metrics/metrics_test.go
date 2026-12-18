@@ -228,7 +228,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			hour := now.Unix() - now.Unix()%3600 - 3600
 			// Historical counters remain usable without reclassification or migration.
 			for _, row := range []model.PerfMetric{
-				{ModelName: "test-model", Group: "a", BucketTs: hour, RequestCount: 100, SuccessCount: 100, TotalLatencyMs: 100000, TtftCount: 100, TtftSumMs: 10000, OutputTokens: 200, GenerationMs: 40000},
+				{ModelName: "test-model", Group: "a", BucketTs: hour, RequestCount: 100, SuccessCount: 100, TotalLatencyMs: 100000, TtftCount: 100, TtftSumMs: 10000, StreamGenMs: 15000, StreamOutTok: 150, OutputTokens: 200, GenerationMs: 40000},
 				{ModelName: "test-model", Group: "inactive", BucketTs: hour, RequestCount: 100},
 				{ModelName: "test-model", Group: "a", BucketTs: start - 3600, RequestCount: 100},
 			} {
@@ -250,7 +250,9 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			require.NotNil(t, before.Summary)
 			// Rpm over the 24h window: 101 sampled requests / 1440 minutes.
 			// AvgTtftMs: the DB rows carry 100 ttft samples averaging 100ms.
-			assert.Equal(t, Summary{SuccessRate: 99.01, AvgLatencyMs: 1009, AvgTps: 5, Rpm: 0.07, AvgTtftMs: 100}, *before.Summary)
+			// StreamTps: streaming-only accumulators (150 tok / 15 s = 10)
+			// stay independent from the all-sample AvgTps.
+			assert.Equal(t, Summary{SuccessRate: 99.01, AvgLatencyMs: 1009, AvgTps: 5, Rpm: 0.07, AvgTtftMs: 100, StreamTps: 10}, *before.Summary)
 			assert.Equal(t, start, before.WindowStart)
 			require.Len(t, before.Series, 1)
 			assert.Equal(t, hour, before.Series[0].Ts)

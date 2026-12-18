@@ -43,6 +43,11 @@ type Summary struct {
 	// AvgTtftMs is the mean time-to-first-stream-chunk over sampled
 	// (streaming) requests; 0 when the window saw no streaming traffic.
 	AvgTtftMs int64 `json:"avg_ttft_ms"`
+	// StreamTps is the mean per-stream generation speed over STREAMING
+	// samples only (industry "output tok/s" / inverse TPOT):
+	// sum(streamOutTok) / sum(streamGenMs). The all-sample AvgTps mixes
+	// non-stream latencies and is not comparable with provider numbers.
+	StreamTps float64 `json:"stream_tps"`
 }
 
 type BucketPoint struct {
@@ -109,8 +114,13 @@ type counters struct {
 	totalLatencyMs int64
 	ttftSumMs      int64
 	ttftCount      int64
-	outputTokens   int64
-	generationMs   int64
+	// Streaming-only generation accumulators: non-stream samples carry
+	// generationMs == total latency (polluted), so TPOT (industry
+	// time-per-output-token) must be derived from these two alone.
+	streamGenMs  int64
+	streamOutTok int64
+	outputTokens int64
+	generationMs int64
 }
 
 type atomicBucket struct {
@@ -119,6 +129,8 @@ type atomicBucket struct {
 	totalLatencyMs atomic.Int64
 	ttftSumMs      atomic.Int64
 	ttftCount      atomic.Int64
+	streamGenMs    atomic.Int64
+	streamOutTok   atomic.Int64
 	outputTokens   atomic.Int64
 	generationMs   atomic.Int64
 }
@@ -138,6 +150,10 @@ func (b *atomicBucket) add(sample Sample) {
 	if sample.OutputTokens > 0 && sample.GenerationMs > 0 {
 		b.outputTokens.Add(sample.OutputTokens)
 		b.generationMs.Add(sample.GenerationMs)
+		if sample.HasTtft {
+			b.streamGenMs.Add(sample.GenerationMs)
+			b.streamOutTok.Add(sample.OutputTokens)
+		}
 	}
 }
 
@@ -148,6 +164,8 @@ func (b *atomicBucket) snapshot() counters {
 		totalLatencyMs: b.totalLatencyMs.Load(),
 		ttftSumMs:      b.ttftSumMs.Load(),
 		ttftCount:      b.ttftCount.Load(),
+		streamGenMs:    b.streamGenMs.Load(),
+		streamOutTok:   b.streamOutTok.Load(),
 		outputTokens:   b.outputTokens.Load(),
 		generationMs:   b.generationMs.Load(),
 	}
@@ -160,6 +178,8 @@ func (b *atomicBucket) drain() counters {
 		totalLatencyMs: b.totalLatencyMs.Swap(0),
 		ttftSumMs:      b.ttftSumMs.Swap(0),
 		ttftCount:      b.ttftCount.Swap(0),
+		streamGenMs:    b.streamGenMs.Swap(0),
+		streamOutTok:   b.streamOutTok.Swap(0),
 		outputTokens:   b.outputTokens.Swap(0),
 		generationMs:   b.generationMs.Swap(0),
 	}
@@ -180,6 +200,12 @@ func (b *atomicBucket) addCounters(c counters) {
 	}
 	if c.ttftCount != 0 {
 		b.ttftCount.Add(c.ttftCount)
+	}
+	if c.streamGenMs != 0 {
+		b.streamGenMs.Add(c.streamGenMs)
+	}
+	if c.streamOutTok != 0 {
+		b.streamOutTok.Add(c.streamOutTok)
 	}
 	if c.outputTokens != 0 {
 		b.outputTokens.Add(c.outputTokens)

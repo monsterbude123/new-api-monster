@@ -30,8 +30,13 @@ type PerfMetric struct {
 	TotalLatencyMs int64  `json:"-" gorm:"default:0"`
 	TtftSumMs      int64  `json:"-" gorm:"default:0"`
 	TtftCount      int64  `json:"-" gorm:"default:0"`
-	OutputTokens   int64  `json:"-" gorm:"default:0"`
-	GenerationMs   int64  `json:"-" gorm:"default:0"`
+	// Streaming-only generation accumulators for the industry TPOT metric:
+	// non-stream rows carry generationMs == total latency and would poison
+	// a mixed average, so they are summed in their own columns.
+	StreamGenMs  int64 `json:"-" gorm:"default:0"`
+	StreamOutTok int64 `json:"-" gorm:"default:0"`
+	OutputTokens int64 `json:"-" gorm:"default:0"`
+	GenerationMs int64 `json:"-" gorm:"default:0"`
 }
 
 func (PerfMetric) TableName() string {
@@ -79,6 +84,8 @@ func UpsertPerfMetric(metric *PerfMetric) error {
 			"total_latency_ms": gorm.Expr("perf_metrics.total_latency_ms + ?", metric.TotalLatencyMs),
 			"ttft_sum_ms":      gorm.Expr("perf_metrics.ttft_sum_ms + ?", metric.TtftSumMs),
 			"ttft_count":       gorm.Expr("perf_metrics.ttft_count + ?", metric.TtftCount),
+			"stream_gen_ms":    gorm.Expr("perf_metrics.stream_gen_ms + ?", metric.StreamGenMs),
+			"stream_out_tok":   gorm.Expr("perf_metrics.stream_out_tok + ?", metric.StreamOutTok),
 			"output_tokens":    gorm.Expr("perf_metrics.output_tokens + ?", metric.OutputTokens),
 			"generation_ms":    gorm.Expr("perf_metrics.generation_ms + ?", metric.GenerationMs),
 		}),
@@ -113,6 +120,8 @@ type PerfMetricSummaryBucket struct {
 	TotalLatencyMs int64  `json:"total_latency_ms"`
 	TtftSumMs      int64  `json:"ttft_sum_ms"`
 	TtftCount      int64  `json:"ttft_count"`
+	StreamGenMs    int64  `json:"stream_gen_ms"`
+	StreamOutTok   int64  `json:"stream_out_tok"`
 	OutputTokens   int64  `json:"output_tokens"`
 	GenerationMs   int64  `json:"generation_ms"`
 }
@@ -145,7 +154,7 @@ const (
 func GetPerfMetricsSummaryBucketsAll(startTs int64, endTs int64, groups []string) ([]PerfMetricSummaryBucket, error) {
 	var summaries []PerfMetricSummaryBucket
 	query := DB.Model(&PerfMetric{}).
-		Select("model_name, bucket_ts, SUM(request_count) as request_count, SUM(success_count) as success_count, SUM(total_latency_ms) as total_latency_ms, SUM(ttft_sum_ms) as ttft_sum_ms, SUM(ttft_count) as ttft_count, SUM(output_tokens) as output_tokens, SUM(generation_ms) as generation_ms").
+		Select("model_name, bucket_ts, SUM(request_count) as request_count, SUM(success_count) as success_count, SUM(total_latency_ms) as total_latency_ms, SUM(ttft_sum_ms) as ttft_sum_ms, SUM(ttft_count) as ttft_count, SUM(stream_gen_ms) as stream_gen_ms, SUM(stream_out_tok) as stream_out_tok, SUM(output_tokens) as output_tokens, SUM(generation_ms) as generation_ms").
 		Where("kind = ? AND bucket_ts >= ? AND bucket_ts <= ?", PerfKindRelay, startTs, endTs)
 	if groups != nil {
 		if len(groups) == 0 {

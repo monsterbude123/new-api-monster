@@ -121,6 +121,20 @@ func TestPerfMetricKindMigrationAndUpsert(t *testing.T) {
 			assert.Equal(t, int64(15), relayRows[0].RequestCount, "relay upsert merges with the backfilled legacy row")
 			assert.Equal(t, PerfKindRelay, relayRows[0].Kind)
 
+			// The stream columns survive the legacy upgrade round trip: the
+			// upsert above carries them with non-zero values on a row whose
+			// stored predecessor predated the columns entirely.
+			second := &PerfMetric{
+				ModelName: "m1", Group: "g1", BucketTs: 1797500001,
+				RequestCount: 1, SuccessCount: 1, StreamGenMs: 900, StreamOutTok: 30,
+			}
+			require.NoError(t, UpsertPerfMetric(second))
+			again, err := GetPerfMetrics("m1", "", 1797500001, 1797500001)
+			require.NoError(t, err)
+			require.Len(t, again, 1)
+			assert.Equal(t, int64(900), again[0].StreamGenMs, "stream accumulators must persist through the widened schema")
+			assert.Equal(t, int64(30), again[0].StreamOutTok)
+
 			buckets, err := GetPerfMetricsSummaryBucketsAll(1797500000, 1797500000, nil)
 			require.NoError(t, err)
 			require.Len(t, buckets, 1)

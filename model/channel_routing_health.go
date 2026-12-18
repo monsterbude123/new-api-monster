@@ -293,14 +293,14 @@ func SnapshotChannelRoutingHealth() []ChannelRoutingHealth {
 	rows := make([]ChannelRoutingHealth, 0, len(channelRoutingStore.records))
 	for key, record := range channelRoutingStore.records {
 		rows = append(rows, ChannelRoutingHealth{
-			ChannelID:     key.channelID,
-			Model:         key.model,
-			Samples:       record.samples,
-			SuccessEWMA:   record.successEWMA,
-			LatencyEWMA:   record.latencyEWMA,
+			ChannelID:      key.channelID,
+			Model:          key.model,
+			Samples:        record.samples,
+			SuccessEWMA:    record.successEWMA,
+			LatencyEWMA:    record.latencyEWMA,
 			FirstChunkEWMA: record.firstEWMA,
-			Multiplier:    record.multiplier,
-			LastSampleAt:  record.lastSampleAt,
+			Multiplier:     record.multiplier,
+			LastSampleAt:   record.lastSampleAt,
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool {

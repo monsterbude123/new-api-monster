@@ -47,6 +47,8 @@ func flushCompletedBuckets() {
 			TotalLatencyMs: drained.totalLatencyMs,
 			TtftSumMs:      drained.ttftSumMs,
 			TtftCount:      drained.ttftCount,
+			StreamGenMs:    drained.streamGenMs,
+			StreamOutTok:   drained.streamOutTok,
 			OutputTokens:   drained.outputTokens,
 			GenerationMs:   drained.generationMs,
 		})
