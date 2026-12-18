@@ -24,6 +24,8 @@ export type PerformanceSummary = {
   rpm?: number
   /** Mean time-to-first-stream-chunk; 0/absent = no streaming traffic in the window. */
   avg_ttft_ms?: number
+  /** Mean per-stream generation speed (industry TPOT inverse), streaming samples only. */
+  stream_tps?: number
 }
 
 export type PerformanceSeriesPoint = {

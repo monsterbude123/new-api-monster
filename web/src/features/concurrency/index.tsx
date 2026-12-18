@@ -1,10 +1,3 @@
-import { BucketsCard } from './components/buckets-card'
-import { KpiCards } from './components/kpi-cards'
-import { QueueFeedCard } from './components/queue-feed-card'
-import { RoutingHealthCard } from './components/routing-health-card'
-import { TrendCard } from './components/trend-card'
-import { VerdictBand } from './components/verdict-band'
-import { WindowHeader } from './components/window-header'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -23,6 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+
+import { getDashboardPerfMetricsSummary } from '@/features/performance-metrics/api'
+import type { PerformanceSummary } from '@/features/performance-metrics/types'
+import { requireServerSuccess } from '@/lib/server-error-message'
+
+import { BucketsCard } from './components/buckets-card'
+import { KpiCards } from './components/kpi-cards'
+import { QueueFeedCard } from './components/queue-feed-card'
+import { RoutingHealthCard } from './components/routing-health-card'
+import { TrendCard } from './components/trend-card'
+import { VerdictBand } from './components/verdict-band'
+import { WindowHeader } from './components/window-header'
 import { useConcurrencySnapshot } from './hooks/use-concurrency-snapshot'
 import { useConcurrencyWindow } from './hooks/use-concurrency-window'
 
@@ -46,6 +52,18 @@ import { useConcurrencyWindow } from './hooks/use-concurrency-window'
 export function ConcurrencyAdminPage() {
   const query = useConcurrencySnapshot()
   const snapshot = query.data
+  // Cluster efficiency aggregates (industry evaluation set, 24h relay
+  // kind): the SAME source as the dashboard's performance-health panel —
+  // one calculation, two views, so the two pages can never drift.
+  const perfQuery = useQuery({
+    queryKey: ['dashboard-perf-metrics-summary', 24],
+    queryFn: async () =>
+      requireServerSuccess(await getDashboardPerfMetricsSummary(24)),
+    staleTime: 60 * 1000,
+    retry: false,
+  })
+  const perfSummary: PerformanceSummary | null =
+    perfQuery.data?.data.summary ?? null
   const {
     scopes,
     windowMode,
@@ -86,6 +104,8 @@ export function ConcurrencyAdminPage() {
           error={query.isError}
           queued={snapshot?.queued}
           queueFeed={snapshot?.queueFeed}
+          perfSummary={perfSummary}
+          perfLoading={perfQuery.isLoading}
           windowPoints={isLive ? null : displayPoints}
           windowLoading={!isLive && historyLoading}
         />

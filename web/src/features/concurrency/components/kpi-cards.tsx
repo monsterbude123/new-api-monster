@@ -16,7 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, Gauge, Hourglass, Layers, ShieldAlert } from 'lucide-react'
+import {
+  Activity,
+  Gauge,
+  HeartPulse,
+  Hourglass,
+  Layers,
+  ShieldAlert,
+  Timer,
+  Zap,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Card, CardContent } from '@/components/ui/card'
@@ -26,6 +35,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { formatLatency } from '@/features/performance-metrics/lib/format'
+import type { PerformanceSummary } from '@/features/performance-metrics/types'
 import { cn } from '@/lib/utils'
 
 import {
@@ -52,6 +63,14 @@ interface KpiCardsProps {
    * panel's own domain metric — global efficiency lives on the dashboard).
    */
   queueFeed?: QueueFeedEntry[]
+  /**
+   * Cluster efficiency aggregates from GET /api/data/perf-metrics/summary
+   * (24h, relay-kind only): success rate / req-per-min / first token /
+   * stream tok/s / avg latency — the industry evaluation set, same source
+   * as the dashboard panel (single calculation, two views).
+   */
+  perfSummary?: PerformanceSummary | null
+  perfLoading?: boolean
   /**
    * Non-null selects the historical-window tile set derived from these
    * points (peak / mean / rejected / active share); null keeps the live
@@ -119,10 +138,66 @@ export function KpiCards({
   error,
   queued,
   queueFeed,
+  perfSummary,
+  perfLoading,
   windowPoints,
   windowLoading,
 }: KpiCardsProps) {
   const { t } = useTranslation()
+
+  // 集群效率行（行业评估集，24h relay 口径）：成功率 / 请求每分钟 /
+  // 首包 / 单流生成速度（TPOT 倒数） / 平均延迟。两态（live/窗口）都显示
+  // ——效率口径不随页面窗口切换，避免与 perf summary 的固定窗口错位。
+  const clusterEfficiency = perfSummary ? (
+    <>
+      <span className='bg-border/60 h-5 w-px' aria-hidden='true' />
+      <GaugeMetric
+        icon={<HeartPulse className='text-success size-4' />}
+        label={t('Success rate')}
+        value={`${perfSummary.success_rate.toFixed(2)}%`}
+        description={t(
+          'Relay success rate over the last 24 hours (excludes business rejections and local concurrency rejections).'
+        )}
+        loading={perfLoading}
+      />
+      <GaugeMetric
+        icon={<Activity className='text-accent-1 size-4' />}
+        label={t('Req/min')}
+        value={(perfSummary.rpm ?? 0).toFixed(1)}
+        description={t('Requests per minute over the last 24 hours.')}
+        loading={perfLoading}
+      />
+      <GaugeMetric
+        icon={<Zap className='text-accent-2 size-4' />}
+        label={t('First token (TTFT)')}
+        value={formatLatency(perfSummary.avg_ttft_ms ?? 0)}
+        description={t(
+          'Mean time to the first stream chunk over the last 24 hours (streaming requests only).'
+        )}
+        loading={perfLoading}
+      />
+      <GaugeMetric
+        icon={<Timer className='text-accent-3 size-4' />}
+        label={t('Stream tok/s')}
+        value={
+          (perfSummary.stream_tps ?? 0) > 0
+            ? `${(perfSummary.stream_tps ?? 0).toFixed(1)} t/s`
+            : '—'
+        }
+        description={t(
+          'Mean per-stream generation speed over the last 24 hours (industry TPOT inverse).'
+        )}
+        loading={perfLoading}
+      />
+      <GaugeMetric
+        icon={<Timer className='text-warning size-4' />}
+        label={t('Average latency')}
+        value={formatLatency(perfSummary.avg_latency_ms ?? 0)}
+        description={t('Mean end-to-end relay latency over the last 24 hours.')}
+        loading={perfLoading}
+      />
+    </>
+  ) : null
 
   if (windowPoints) {
     const wk = deriveWindowKpi(windowPoints)
@@ -184,6 +259,7 @@ export function KpiCards({
             }
             loading={windowLoading}
           />
+          {clusterEfficiency}
         </CardContent>
       </Card>
     )
@@ -287,6 +363,7 @@ export function KpiCards({
             }
           />
         )}
+        {clusterEfficiency}
         {error ? (
           <span className='text-destructive text-xs'>
             {t('Failed to load')}
